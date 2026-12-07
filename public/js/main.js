@@ -140,6 +140,19 @@ async function initHome() {
     (others.length ? `<div class="categories-grid">${others.map((c, i) => catCard(c, i + offset)).join('')}</div>` : '');
 }
 
+// Eigen achtergrondkleur (ingesteld in de admin) + leesbare tekstkleur erbij
+function applyPageBackground(color) {
+  if (!/^#[0-9a-f]{6}$/i.test(color || '')) return;
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255)
+    .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.4;
+  const root = document.body.style;
+  root.setProperty('--page-bg', color);
+  root.setProperty('--page-fg', dark ? '#f5f5f5' : '#0a0a0a');
+  root.setProperty('--page-muted', dark ? 'rgba(255,255,255,0.65)' : 'rgba(10,10,10,0.6)');
+  document.body.classList.add('custom-bg');
+}
+
 // ── Gallery page ──────────────────────────────────────────────────────────────
 async function initGallery() {
   if (!currentSlug) { window.location.href = '/'; return; }
@@ -163,6 +176,10 @@ async function initGallery() {
       backLink.href = `/gallery.html?slug=${cat.parent_slug}`;
       backLink.innerHTML = backLink.innerHTML.replace('Terug naar overzicht', `Terug naar ${cat.parent_name}`);
     }
+
+    applyPageBackground(cat.page_bg);
+    const dl = document.getElementById('lb-download');
+    if (dl) dl.hidden = !cat.can_download;
 
     if (!grid) return;
     const openLightbox = createLightbox(photos);

@@ -85,6 +85,16 @@ function renderGalleryGrid(grid, photos, onOpen) {
   window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(layout, 150); });
 }
 
+// Vercel Blob stuurt het bestand als download mee met ?download=1; zonder dat opent
+// de browser de foto gewoon (het download-attribuut werkt niet op een ander domein).
+function downloadUrl(url) {
+  try {
+    const u = new URL(url, location.href);
+    if (u.hostname.endsWith('.blob.vercel-storage.com')) u.searchParams.set('download', '1');
+    return u.href;
+  } catch { return url; }
+}
+
 // ── Lightbox ──────────────────────────────────────────────────────────────────
 // Geeft een open(index)-functie terug. Optionele elementen: #lb-caption, #lb-download.
 // Opnieuw aanroepen (bv. na opnieuw inloggen) vervangt enkel de lijst met foto's.
@@ -138,7 +148,7 @@ function createLightbox(newPhotos) {
 
     if (caption) caption.textContent = p.title || '';
     if (counter) counter.textContent = `${index + 1} / ${photos.length}`;
-    if (download) download.href = p.url;
+    if (download) download.href = downloadUrl(p.url);
 
     if (animate) {
       img.style.animation = 'none';

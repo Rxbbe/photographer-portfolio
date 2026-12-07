@@ -104,6 +104,11 @@ async function initDB() {
   await sql`ALTER TABLE categories ADD COLUMN IF NOT EXISTS event_date TEXT DEFAULT ''`;
   await sql`ALTER TABLE categories ADD COLUMN IF NOT EXISTS banner_url TEXT DEFAULT ''`;
   await sql`ALTER TABLE categories ADD COLUMN IF NOT EXISTS banner_position TEXT DEFAULT '50%'`;
+  // Downloadbaar: bezoekers krijgen een downloadknop in de lightbox (geldt ook voor
+  // alles eronder). bg_color: eigen achtergrondkleur van de pagina ('' = standaard).
+  // Bestaande rijen krijgen de standaard (niet downloadbaar, geen eigen kleur).
+  await sql`ALTER TABLE categories ADD COLUMN IF NOT EXISTS downloadable INTEGER NOT NULL DEFAULT 0`;
+  await sql`ALTER TABLE categories ADD COLUMN IF NOT EXISTS bg_color TEXT NOT NULL DEFAULT ''`;
 
   await sql`CREATE TABLE IF NOT EXISTS photos (
     id SERIAL PRIMARY KEY, category_id INTEGER REFERENCES categories(id),
@@ -252,12 +257,29 @@ app.get('/api/gallery/:slug', async (req, res) => {
       WHERE c.slug = ${req.params.slug} AND c.visible = 1`;
     if (!cat) return res.status(404).json({ error: 'Niet gevonden' });
 
-    const [subcats, photos] = await Promise.all([
+    const [subcats, photos, [inherited]] = await Promise.all([
       categoryCards(sql`c.parent_id = ${cat.id}`),
       sql`SELECT id, category_id, url, thumb_url, title, width, height FROM photos
           WHERE category_id = ${cat.id}
           ORDER BY sort_order, created_at`,
+      // Instellingen erven van bovenliggende categorieën: is "Evenementen" of een
+      // evenement downloadbaar, dan ook alles eronder. De achtergrondkleur komt van
+      // de dichtstbijzijnde categorie (zichzelf eerst) die er een heeft.
+      sql`
+        WITH RECURSIVE anc AS (
+          SELECT id, parent_id, downloadable, bg_color, 0 AS depth FROM categories WHERE id = ${cat.id}
+          UNION ALL
+          SELECT c.id, c.parent_id, c.downloadable, c.bg_color, a.depth + 1
+          FROM categories c JOIN anc a ON c.id = a.parent_id
+          WHERE a.depth < 10
+        )
+        SELECT
+          COALESCE(BOOL_OR(downloadable = 1), FALSE) AS can_download,
+          (SELECT bg_color FROM anc WHERE bg_color <> '' ORDER BY depth LIMIT 1) AS page_bg
+        FROM anc`,
     ]);
+    cat.can_download = !!inherited?.can_download;
+    cat.page_bg = inherited?.page_bg || '';
 
     sendCached(res, { cat, subcats, photos });
   } catch (e) { console.error('GET /api/gallery:', e); res.status(500).json({ error: 'DB fout' }); }
@@ -292,6 +314,9 @@ app.post('/api/admin/login', loginLimiter, (req, res) => {
 });
 
 // ─── Admin: categories ─────────────────────────────────────────────────────────
+// Enkel een geldige kleur als #rrggbb bewaren (komt in de CSS van de pagina terecht).
+const cleanColor = v => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim().toLowerCase() : '');
+
 app.get('/api/admin/categories', auth, async (req, res) => {
   try {
     const { parent_id } = req.query;
@@ -315,12 +340,14 @@ app.get('/api/admin/categories', auth, async (req, res) => {
 app.post('/api/admin/categories', auth, async (req, res) => {
   const { name, description, visible, parent_id, event_date, banner_url, banner_position } = req.body;
   if (!name?.trim()) return res.status(400).json({ error: 'Naam vereist' });
+  const downloadable = req.body.downloadable ? 1 : 0;
+  const bgColor = cleanColor(req.body.bg_color) || '';
   const slug = name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   try {
     const [{ count }] = await sql`SELECT COUNT(*)::int as count FROM categories`;
     const [row] = await sql`
-      INSERT INTO categories (name,slug,description,sort_order,visible,parent_id,event_date,banner_url,banner_position)
-      VALUES (${name.trim()},${slug},${description||''},${count+1},${visible!==false?1:0},${parent_id||null},${event_date||''},${banner_url||''},${banner_position||'50%'})
+      INSERT INTO categories (name,slug,description,sort_order,visible,parent_id,event_date,banner_url,banner_position,downloadable,bg_color)
+      VALUES (${name.trim()},${slug},${description||''},${count+1},${visible!==false?1:0},${parent_id||null},${event_date||''},${banner_url||''},${banner_position||'50%'},${downloadable},${bgColor})
       RETURNING id,slug`;
     res.json({ id: row.id, name: name.trim(), slug: row.slug });
   } catch (e) {
@@ -331,7 +358,11 @@ app.post('/api/admin/categories', auth, async (req, res) => {
 app.put('/api/admin/categories/:id', auth, async (req, res) => {
   const { name, description, sort_order, visible, parent_id, event_date, banner_url, banner_position } = req.body;
   try {
-    await sql`UPDATE categories SET name=${name},description=${description},sort_order=${sort_order},visible=${visible?1:0},parent_id=${parent_id||null},event_date=${event_date||''},banner_url=${banner_url||''},banner_position=${banner_position||'50%'} WHERE id=${req.params.id}`;
+    // downloadable/bg_color alleen aanpassen als ze meegestuurd worden
+    const downloadable = req.body.downloadable === undefined ? null : (req.body.downloadable ? 1 : 0);
+    const bgColor = req.body.bg_color === undefined ? null : (cleanColor(req.body.bg_color) || '');
+    await sql`UPDATE categories SET name=${name},description=${description},sort_order=${sort_order},visible=${visible?1:0},parent_id=${parent_id||null},event_date=${event_date||''},banner_url=${banner_url||''},banner_position=${banner_position||'50%'},
+      downloadable=COALESCE(${downloadable}::int, downloadable), bg_color=COALESCE(${bgColor}::text, bg_color) WHERE id=${req.params.id}`;
     res.json({ success: true });
   } catch (e) { res.status(500).json({ error: 'DB fout' }); }
 });

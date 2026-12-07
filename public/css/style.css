@@ -251,6 +251,17 @@ body::after {
   position: fixed; bottom: 1.5rem; left: 50%; transform: translateX(-50%);
   color: rgba(255,255,255,0.7); font-size: 0.85rem; text-align: center;
 }
+.lb-download {
+  position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 1001;
+  background: rgba(255,255,255,0.15); color: white;
+  border: 1px solid rgba(255,255,255,0.3); padding: 0.5rem 1rem;
+  font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase;
+  cursor: pointer; transition: background 0.2s; font-family: var(--sans);
+  display: flex; align-items: center; gap: 0.4rem; text-decoration: none;
+}
+.lb-download[hidden] { display: none; }
+.lb-download:hover { background: rgba(255,255,255,0.25); }
+.lb-download svg { width: 14px; height: 14px; fill: currentColor; }
 .lightbox-counter {
   position: fixed; top: 1.5rem; left: 50%; transform: translateX(-50%);
   color: rgba(255,255,255,0.5); font-size: 0.8rem; letter-spacing: 0.1em;
@@ -403,3 +414,19 @@ body::after {
 
 /* Aantal kolommen van de foto-grid: zie masonryColumnCount() in js/photos.js
    (1 / 2 / 3 / 4 / 5 kolommen bij ≤480 / ≤768 / standaard / ≥1600 / ≥2200 px). */
+
+/* ── Eigen achtergrondkleur per evenement (ingesteld in de admin) ───────── */
+body.custom-bg { background: var(--page-bg); }
+body.custom-bg .gallery-header { background: rgba(128,128,128,0.08); }
+body.custom-bg .page-content,
+body.custom-bg .site-footer { color: var(--page-fg); }
+body.custom-bg .gallery-header p,
+body.custom-bg .back-link,
+body.custom-bg .gallery-empty,
+body.custom-bg .footer-copy,
+body.custom-bg .footer-social a,
+body.custom-bg .footer-legal-link { color: var(--page-muted); }
+body.custom-bg .back-link:hover,
+body.custom-bg .footer-social a:hover,
+body.custom-bg .footer-legal-link:hover { color: var(--page-fg); }
+body.custom-bg .site-footer { background: transparent; border-color: rgba(128,128,128,0.25); }

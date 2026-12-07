@@ -286,6 +286,16 @@
           <span style="font-size:.88rem">Zichtbaar op website</span>
         </div>
       </div>
+      <div class="form-group">
+        <div class="toggle-wrap">
+          <label class="toggle">
+            <input type="checkbox" name="downloadable">
+            <span class="toggle-slider"></span>
+          </label>
+          <span style="font-size:.88rem">Foto's downloadbaar</span>
+        </div>
+        <small style="color:var(--gray);font-size:.75rem">Bezoekers zien een downloadknop als ze een foto openen. Geldt ook voor alles eronder (bv. alle evenementen).</small>
+      </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-outline" id="cat-modal-cancel">Annuleren</button>
         <button type="submit" class="btn btn-primary">Opslaan</button>
@@ -315,6 +325,27 @@
       <div class="form-group">
         <label>Volgorde</label>
         <input type="number" name="sort_order" value="0">
+      </div>
+            <div class="form-group">
+        <div class="toggle-wrap">
+          <label class="toggle">
+            <input type="checkbox" name="downloadable">
+            <span class="toggle-slider"></span>
+          </label>
+          <span style="font-size:.88rem">Foto's downloadbaar</span>
+        </div>
+        <small style="color:var(--gray);font-size:.75rem">Bezoekers zien een downloadknop als ze een foto openen. Geldt ook voor de subcategorieën.</small>
+      </div>
+      <div class="form-group">
+        <div class="toggle-wrap">
+          <label class="toggle">
+            <input type="checkbox" name="use_bg_color" id="event-use-bg">
+            <span class="toggle-slider"></span>
+          </label>
+          <span style="font-size:.88rem">Eigen achtergrondkleur</span>
+          <input type="color" name="bg_color" id="event-bg-color" value="#f5efe6" style="width:44px;height:30px;padding:2px;border:1px solid var(--border);border-radius:6px;cursor:pointer">
+        </div>
+        <small style="color:var(--gray);font-size:.75rem">Achtergrond van de evenementpagina (en de subcategorieën). De tekstkleur past zich automatisch aan.</small>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-outline" id="event-modal-cancel">Annuleren</button>
@@ -395,6 +426,16 @@
       <div class="form-group">
         <label>Volgorde</label>
         <input type="number" name="sort_order" value="0">
+      </div>
+            <div class="form-group">
+        <div class="toggle-wrap">
+          <label class="toggle">
+            <input type="checkbox" name="downloadable">
+            <span class="toggle-slider"></span>
+          </label>
+          <span style="font-size:.88rem">Foto's downloadbaar</span>
+        </div>
+        <small style="color:var(--gray);font-size:.75rem">Staat het evenement al op downloadbaar, dan is deze subcategorie dat automatisch ook.</small>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-outline" id="subcat-modal-cancel">Annuleren</button>
