@@ -304,6 +304,8 @@ button.link { padding: 0; }
   cursor: grab; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none;
   transition: box-shadow .15s, transform .15s, opacity .15s;
 }
+.tile img, .folder img { -webkit-user-drag: none; }
+.folder { -webkit-user-drag: none; }
 .tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .tile::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(0,0,0,.05); pointer-events: none; }
 .tile-badges { position: absolute; left: .4rem; top: .4rem; right: 2.4rem; display: flex; flex-wrap: wrap; gap: .25rem; pointer-events: none; }

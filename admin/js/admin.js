@@ -240,8 +240,10 @@ function closeMenu() { $('#menu').classList.remove('open'); }
 
 // ── Slepen om te sorteren (muis + touch) ──────────────────────────────────────
 // Muis: meteen slepen. Touch: even ingedrukt houden, zodat gewoon scrollen blijft werken.
+// Touch loopt via touch-events i.p.v. pointer-events: iOS/Android sturen anders een
+// "pointercancel" zodra ze denken dat je scrolt of een afbeelding wil slepen, en dan
+// ging de nieuwe volgorde verloren.
 let activeSort = null;
-document.addEventListener('touchmove', e => { if (activeSort?.active) e.preventDefault(); }, { passive: false });
 
 function makeSortable(container, { onSort }) {
   const ITEM = '[data-sort-id]';
@@ -265,9 +267,15 @@ function makeSortable(container, { onSort }) {
       item.classList.add('press');
       s.timer = setTimeout(() => startSort(s), 300);
     }
-    document.addEventListener('pointermove', onSortMove, { passive: false });
-    document.addEventListener('pointerup', onSortEnd);
-    document.addEventListener('pointercancel', onSortCancel);
+    if (s.touch) {
+      document.addEventListener('touchmove', onTouchMove, { passive: false });
+      document.addEventListener('touchend', onSortEnd);
+      document.addEventListener('touchcancel', onSortEnd);
+    } else {
+      document.addEventListener('pointermove', onSortMove, { passive: false });
+      document.addEventListener('pointerup', onSortEnd);
+      document.addEventListener('pointercancel', onSortCancel);
+    }
   });
 }
 
@@ -326,6 +334,11 @@ function placeSort(s) {
   });
 }
 
+function onTouchMove(e) {
+  const t = e.touches[0];
+  if (t) onSortMove({ clientX: t.clientX, clientY: t.clientY, preventDefault: () => e.preventDefault() });
+}
+
 function onSortMove(e) {
   const s = activeSort;
   if (!s) return;
@@ -351,6 +364,9 @@ function finishSort(commit) {
   document.removeEventListener('pointermove', onSortMove);
   document.removeEventListener('pointerup', onSortEnd);
   document.removeEventListener('pointercancel', onSortCancel);
+  document.removeEventListener('touchmove', onTouchMove, { passive: false });
+  document.removeEventListener('touchend', onSortEnd);
+  document.removeEventListener('touchcancel', onSortEnd);
   s.item.classList.remove('press', 'sort-placeholder');
   if (!s.active) return;
   s.active = false;
