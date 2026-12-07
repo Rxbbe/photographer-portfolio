@@ -1,12 +1,21 @@
-// ── Shared state ──────────────────────────────────────────────────────────────
+// ── Data ophalen ──────────────────────────────────────────────────────────────
+// Alle API-verzoeken starten meteen en tegelijk (i.p.v. na elkaar), en de
+// categorieën worden maar één keer opgehaald voor zowel menu als homepagina.
+const fetchJSON = (url, fallback) =>
+  fetch(url).then(r => (r.ok ? r.json() : fallback)).catch(() => fallback);
+
+const currentSlug = new URLSearchParams(window.location.search).get('slug');
+const settingsPromise = fetchJSON('/api/settings', {});
+const categoriesPromise = fetchJSON('/api/categories', []);
+const galleryPromise = document.body.dataset.page === 'gallery' && currentSlug
+  ? fetchJSON(`/api/gallery/${encodeURIComponent(currentSlug)}`, null)
+  : null;
+
 let siteSettings = {};
-let galleryPhotos = [];
-let lightboxIndex = 0;
-let touchStartX = 0;
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 async function init() {
-  siteSettings = await fetch('/api/settings').then(r => r.json()).catch(() => ({}));
+  siteSettings = await settingsPromise;
   applyGlobalSettings();
   buildNav();
 
@@ -44,9 +53,8 @@ async function buildNav() {
   const nav = document.getElementById('site-nav');
   if (!nav) return;
 
-  const cats = await fetch('/api/categories').then(r => r.json()).catch(() => []);
+  const cats = await categoriesPromise;
   const currentPage = document.body.dataset.page;
-  const currentSlug = new URLSearchParams(window.location.search).get('slug');
 
   let links = `
     <a href="/" class="${currentPage === 'home' ? 'active' : ''}">Home</a>
@@ -76,6 +84,36 @@ async function buildNav() {
   });
 }
 
+// ── Categoriekaartjes ─────────────────────────────────────────────────────────
+// De eerste kaartjes staan boven de vouw: die laden meteen en met voorrang.
+function catCard(c, i, { large = false } = {}) {
+  let img = `<div class="cat-placeholder">Geen foto's</div>`;
+  if (c.cover_url) {
+    const eager = i < 3;
+    const attrs = [
+      `src="${c.cover_url}"`,
+      `alt="${c.name}"`,
+      `loading="${eager ? 'eager' : 'lazy'}"`,
+      `decoding="async"`,
+      i === 0 ? `fetchpriority="high"` : '',
+    ];
+    // Brede kaart (evenementen-spotlight): grote versie op brede schermen
+    if (large && c.cover_full_url && c.cover_full_url !== c.cover_url) {
+      attrs.push(`srcset="${c.cover_url} 900w, ${c.cover_full_url} 2400w"`, `sizes="100vw"`);
+    }
+    img = `<img ${attrs.filter(Boolean).join(' ')}>`;
+  }
+  return `
+    <a href="/gallery.html?slug=${c.slug}" class="cat-card">
+      ${img}
+      <div class="cat-card-overlay">
+        <div class="cat-card-name">${c.name}</div>
+        ${c.description ? `<div class="cat-card-desc">${c.description}</div>` : ''}
+        <div class="cat-card-count">${c.photo_count} foto${c.photo_count !== 1 ? "'s" : ''}</div>
+      </div>
+    </a>`;
+}
+
 // ── Homepage ──────────────────────────────────────────────────────────────────
 async function initHome() {
   const heroTitle = document.getElementById('hero-title');
@@ -86,46 +124,33 @@ async function initHome() {
   const grid = document.getElementById('categories-grid');
   if (!grid) return;
 
-  const cats = await fetch('/api/categories').then(r => r.json()).catch(() => []);
+  const cats = await categoriesPromise;
   if (!cats.length) {
     grid.innerHTML = '<p style="text-align:center;color:#888;padding:3rem">Nog geen categorieën aangemaakt.</p>';
     return;
   }
 
-  const catCard = c => `
-    <a href="/gallery.html?slug=${c.slug}" class="cat-card">
-      ${c.cover_url
-        ? `<img src="${c.cover_url}" alt="${c.name}" loading="lazy">`
-        : `<div class="cat-placeholder">Geen foto's</div>`}
-      <div class="cat-card-overlay">
-        <div class="cat-card-name">${c.name}</div>
-        ${c.description ? `<div class="cat-card-desc">${c.description}</div>` : ''}
-        <div class="cat-card-count">${c.photo_count} foto${c.photo_count !== 1 ? "'s" : ''}</div>
-      </div>
-    </a>`;
-
   const events = cats.find(c => c.slug === 'evenementen');
   const others = cats.filter(c => c.slug !== 'evenementen');
+  const offset = events ? 1 : 0;
 
   grid.className = 'home-layout';
   grid.innerHTML =
-    (events ? `<div class="events-spotlight">${catCard(events)}</div>` : '') +
-    (others.length ? `<div class="categories-grid">${others.map(catCard).join('')}</div>` : '');
+    (events ? `<div class="events-spotlight">${catCard(events, 0, { large: true })}</div>` : '') +
+    (others.length ? `<div class="categories-grid">${others.map((c, i) => catCard(c, i + offset)).join('')}</div>` : '');
 }
 
 // ── Gallery page ──────────────────────────────────────────────────────────────
 async function initGallery() {
-  const slug = new URLSearchParams(window.location.search).get('slug');
-  if (!slug) { window.location.href = '/'; return; }
+  if (!currentSlug) { window.location.href = '/'; return; }
 
   const grid = document.getElementById('gallery-grid');
 
   try {
-    const data = await fetch(`/api/gallery/${slug}`).then(r => r.ok ? r.json() : null).catch(() => null);
+    const data = await galleryPromise;
     if (!data?.cat) { window.location.href = '/'; return; }
 
-    const { cat, subcats, photos: allPhotos } = data;
-    const directPhotos = allPhotos.filter(p => p.category_id === cat.id);
+    const { cat, subcats, photos } = data;
 
     document.title = `${cat.name} — ${siteSettings.site_name || 'Fotograaf'}`;
     const h1 = document.getElementById('gallery-title');
@@ -140,158 +165,38 @@ async function initGallery() {
     }
 
     if (!grid) return;
+    const openLightbox = createLightbox(photos);
 
     if (subcats.length > 0) {
       // Subcategorieën — altijd als klikbare mappen tonen (net als de evenementen zelf)
-      grid.className = cat.parent_id ? 'event-sections' : 'categories-grid';
-      grid.style.cssText = cat.parent_id ? '' : 'padding: 3rem 2rem; max-width: 1400px; margin: 0 auto;';
-      grid.innerHTML = '';
-
-      const catCard = c => `
-        <a href="/gallery.html?slug=${c.slug}" class="cat-card">
-          ${c.cover_url
-            ? `<img src="${c.cover_url}" alt="${c.name}" loading="lazy">`
-            : `<div class="cat-placeholder">Geen foto's</div>`}
-          <div class="cat-card-overlay">
-            <div class="cat-card-name">${c.name}</div>
-            ${c.description ? `<div class="cat-card-desc">${c.description}</div>` : ''}
-            <div class="cat-card-count">${c.photo_count} foto${c.photo_count !== 1 ? "'s" : ''}</div>
-          </div>
-        </a>`;
+      const cards = subcats.map((c, i) => catCard(c, i)).join('');
 
       if (cat.parent_id) {
-        // Evenement met subcategorieën — subcategorieën als mappen, losse foto's als grid eronder
-        const folderGrid = document.createElement('div');
-        folderGrid.className = 'categories-grid';
-        folderGrid.style.cssText = 'padding: 3rem 2rem 1rem; max-width: 1400px; margin: 0 auto;';
-        folderGrid.innerHTML = subcats.map(catCard).join('');
-        grid.appendChild(folderGrid);
-
-        if (directPhotos.length) {
+        // Evenement met subcategorieën — mappen bovenaan, losse foto's als grid eronder
+        grid.className = 'event-sections';
+        grid.innerHTML = `<div class="categories-grid subcat-folders">${cards}</div>`;
+        if (photos.length) {
           const photoGrid = document.createElement('div');
-          photoGrid.className = 'gallery-grid';
-          renderGalleryGrid(photoGrid, directPhotos, openLightbox);
           grid.appendChild(photoGrid);
+          renderGalleryGrid(photoGrid, photos, openLightbox);
         }
-
-        galleryPhotos = directPhotos;
-        if (directPhotos.length) initLightbox();
       } else {
         // Top-niveau categorie (bv. Evenementen) — klikbare kaartjes
-        grid.innerHTML = subcats.map(catCard).join('');
+        grid.className = 'categories-grid subcat-cards';
+        grid.innerHTML = cards;
       }
       return;
     }
 
-    galleryPhotos = directPhotos;
-
-    if (!directPhotos.length) {
+    if (!photos.length) {
       grid.innerHTML = '<div class="gallery-empty">Nog geen foto\'s in deze categorie.</div>';
       return;
     }
 
-    renderGalleryGrid(grid, directPhotos, openLightbox);
-    initLightbox();
+    renderGalleryGrid(grid, photos, openLightbox);
   } catch {
     if (grid) grid.innerHTML = '<div class="gallery-empty">Er ging iets mis. Probeer de pagina opnieuw te laden.</div>';
   }
-}
-
-// ── Gallery grid renderer (chunked to avoid blocking the main thread) ─────────
-function renderGalleryGrid(grid, photos, onOpen) {
-  grid.innerHTML = '';
-  const CHUNK = 20;
-  const OVERLAY_SVG = `<svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>`;
-  let i = 0;
-
-  function nextChunk() {
-    const frag = document.createDocumentFragment();
-    const end = Math.min(i + CHUNK, photos.length);
-    for (; i < end; i++) {
-      const p = photos[i];
-      const item = document.createElement('div');
-      item.className = 'gallery-item';
-      item.dataset.index = i;
-
-      const img = document.createElement('img');
-      img.src = p.thumb_url || p.url;
-      img.alt = p.title || '';
-      img.loading = i < 8 ? 'eager' : 'lazy';
-      img.decoding = 'async';
-
-      const overlay = document.createElement('div');
-      overlay.className = 'gallery-item-overlay';
-      overlay.innerHTML = OVERLAY_SVG;
-
-      item.append(img, overlay);
-      item.addEventListener('click', () => onOpen(+item.dataset.index));
-      frag.appendChild(item);
-    }
-    grid.appendChild(frag);
-    if (i < photos.length) requestAnimationFrame(nextChunk);
-  }
-
-  requestAnimationFrame(nextChunk);
-}
-
-// ── Lightbox ──────────────────────────────────────────────────────────────────
-function initLightbox() {
-  const lb = document.getElementById('lightbox');
-  if (!lb) return;
-
-  document.getElementById('lb-close').addEventListener('click', closeLightbox);
-  document.getElementById('lb-prev').addEventListener('click', () => moveLightbox(-1));
-  document.getElementById('lb-next').addEventListener('click', () => moveLightbox(1));
-
-  lb.addEventListener('click', e => { if (e.target === lb) closeLightbox(); });
-
-  document.addEventListener('keydown', e => {
-    if (!lb.classList.contains('open')) return;
-    if (e.key === 'Escape') closeLightbox();
-    if (e.key === 'ArrowLeft') moveLightbox(-1);
-    if (e.key === 'ArrowRight') moveLightbox(1);
-  });
-
-  // Touch swipe
-  lb.addEventListener('touchstart', e => { touchStartX = e.touches[0].clientX; }, { passive: true });
-  lb.addEventListener('touchend', e => {
-    const dx = e.changedTouches[0].clientX - touchStartX;
-    if (Math.abs(dx) > 50) moveLightbox(dx < 0 ? 1 : -1);
-  });
-}
-
-function openLightbox(index) {
-  lightboxIndex = index;
-  renderLightbox();
-  document.getElementById('lightbox').classList.add('open');
-  document.body.style.overflow = 'hidden';
-}
-
-function closeLightbox() {
-  document.getElementById('lightbox').classList.remove('open');
-  document.body.style.overflow = '';
-}
-
-function moveLightbox(dir) {
-  lightboxIndex = (lightboxIndex + dir + galleryPhotos.length) % galleryPhotos.length;
-  renderLightbox();
-}
-
-function renderLightbox() {
-  const photo = galleryPhotos[lightboxIndex];
-  const img = document.getElementById('lb-img');
-  const caption = document.getElementById('lb-caption');
-  const counter = document.getElementById('lb-counter');
-
-  img.src = photo.url;
-  img.alt = photo.title || '';
-  if (caption) caption.textContent = photo.title || '';
-  if (counter) counter.textContent = `${lightboxIndex + 1} / ${galleryPhotos.length}`;
-
-  // Animate
-  img.style.animation = 'none';
-  img.offsetHeight;
-  img.style.animation = '';
 }
 
 // ── About page ────────────────────────────────────────────────────────────────
@@ -306,6 +211,7 @@ function initAbout() {
   const profileImg = document.getElementById('about-profile-img');
   const profileWrap = document.getElementById('about-image-wrap');
   if (profileImg && profileWrap && siteSettings.profile_photo_url) {
+    profileImg.fetchPriority = 'high';
     profileImg.src = siteSettings.profile_photo_url;
     profileWrap.style.display = '';
   }

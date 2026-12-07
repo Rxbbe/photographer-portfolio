@@ -123,7 +123,17 @@ async function showApp() {
   initSettingsPage();
   initEventsPage();
   initPrivatePage();
+  backfillPhotoDimensions();
   await loadMessages();
+}
+
+// Vult op de achtergrond de breedte/hoogte aan van oudere foto's. Daarmee kan de
+// website vooraf de juiste ruimte reserveren, zodat de galerij niet verspringt.
+async function backfillPhotoDimensions() {
+  for (let i = 0; i < 200; i++) {
+    const result = await api('POST', '/api/admin/backfill-dimensions?limit=10').catch(() => null);
+    if (!result || result.error || !result.remaining || !result.processed) return;
+  }
 }
 
 // ── Navigation ────────────────────────────────────────────────────────────────
@@ -428,7 +438,7 @@ async function saveCat(e) {
 
 // ── Settings page ─────────────────────────────────────────────────────────────
 async function initSettingsPage() {
-  const settings = await api('GET', '/api/settings');
+  const settings = await api('GET', '/api/admin/settings');
   if (!settings) return;
 
   const form = document.getElementById('settings-form');

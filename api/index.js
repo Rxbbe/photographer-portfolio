@@ -24,7 +24,7 @@ if (!process.env.ADMIN_PASSWORD_HASH && !process.env.ADMIN_PASSWORD) {
 const JWT_SECRET = process.env.JWT_SECRET;
 const ADMIN_HASH = process.env.ADMIN_PASSWORD_HASH || bcrypt.hashSync(process.env.ADMIN_PASSWORD, 10);
 
-const sql = postgres(process.env.DATABASE_URL, { max: 1, idle_timeout: 20, connect_timeout: 10, ssl: 'require' });
+const sql = postgres(process.env.DATABASE_URL, { max: 1, idle_timeout: 20, connect_timeout: 10, ssl: 'require', onnotice: () => {} });
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -76,11 +76,20 @@ async function deleteFile(photo) {
 // kleine "thumb" versie (voor gallery-grids en kaartjes) als WebP.
 async function processImage(buffer) {
   const img = sharp(buffer, { failOn: 'none' }).rotate(); // rotate() = auto-oriënteren o.b.v. EXIF
-  const [mainBuffer, thumbBuffer] = await Promise.all([
-    img.clone().resize({ width: 2400, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer(),
-    img.clone().resize({ width: 900, withoutEnlargement: true }).webp({ quality: 70 }).toBuffer(),
+  const [main, thumb] = await Promise.all([
+    img.clone().resize({ width: 2400, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer({ resolveWithObject: true }),
+    img.clone().resize({ width: 900, withoutEnlargement: true }).webp({ quality: 70 }).toBuffer({ resolveWithObject: true }),
   ]);
-  return { mainBuffer, thumbBuffer, contentType: 'image/webp', ext: '.webp' };
+  return {
+    mainBuffer: main.data,
+    thumbBuffer: thumb.data,
+    // Afmetingen van de grote versie: de site gebruikt ze om vooraf de juiste
+    // ruimte (beeldverhouding) te reserveren, zodat de grid niet verspringt.
+    width: main.info.width,
+    height: main.info.height,
+    contentType: 'image/webp',
+    ext: '.webp',
+  };
 }
 
 // ─── DB init ───────────────────────────────────────────────────────────────────
@@ -103,6 +112,8 @@ async function initDB() {
     sort_order INTEGER DEFAULT 0, created_at TIMESTAMP DEFAULT NOW()
   )`;
   await sql`ALTER TABLE photos ADD COLUMN IF NOT EXISTS thumb_url TEXT DEFAULT ''`;
+  await sql`ALTER TABLE photos ADD COLUMN IF NOT EXISTS width INTEGER`;
+  await sql`ALTER TABLE photos ADD COLUMN IF NOT EXISTS height INTEGER`;
 
   await sql`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`;
 
@@ -123,8 +134,11 @@ async function initDB() {
     sort_order INTEGER DEFAULT 0, created_at TIMESTAMP DEFAULT NOW()
   )`;
   await sql`ALTER TABLE private_photos ADD COLUMN IF NOT EXISTS thumb_url TEXT DEFAULT ''`;
+  await sql`ALTER TABLE private_photos ADD COLUMN IF NOT EXISTS width INTEGER`;
+  await sql`ALTER TABLE private_photos ADD COLUMN IF NOT EXISTS height INTEGER`;
 
-  for (const [k, v] of [
+  // Standaardwaarden in één query per tabel i.p.v. één per rij (snellere cold start).
+  const defaultSettings = [
     ['site_name',       'Arnoud Bex'],
     ['hero_title',      'Arnoud Bex'],
     ['hero_subtitle',   'Elk moment verdient een perfect beeld'],
@@ -137,38 +151,47 @@ async function initDB() {
     ['instagram_url',   ''],
     ['facebook_url',    ''],
     ['profile_photo_url', ''],
-  ]) {
-    await sql`INSERT INTO settings (key,value) VALUES (${k},${v}) ON CONFLICT (key) DO NOTHING`;
-  }
+  ].map(([key, value]) => ({ key, value }));
+  await sql`INSERT INTO settings ${sql(defaultSettings, 'key', 'value')} ON CONFLICT (key) DO NOTHING`;
 
-  for (const [name, slug, desc, order] of [
+  const defaultCategories = [
     ['Kinderfotografie',  'kinderfotografie',  'Kinderen vastleggen in hun meest authentieke en ontspannen momenten', 1],
     ['Portretfotografie', 'portretfotografie', 'Professionele portretfotografie die jouw persoonlijkheid weerspiegelt', 2],
     ['Fotoshoot',         'fotoshoot',         'Persoonlijke fotoshoots op maat van jouw wensen', 3],
     ['Evenementen',       'evenementen',       'Evenementen, feesten en speciale gelegenheden vastgelegd', 4],
     ['Diversen',          'diversen',          'Diverse fotografie', 5],
-  ]) {
-    await sql`INSERT INTO categories (name,slug,description,sort_order) VALUES (${name},${slug},${desc},${order}) ON CONFLICT (slug) DO NOTHING`;
-  }
+  ].map(([name, slug, description, sort_order]) => ({ name, slug, description, sort_order }));
+  await sql`INSERT INTO categories ${sql(defaultCategories, 'name', 'slug', 'description', 'sort_order')} ON CONFLICT (slug) DO NOTHING`;
 }
 
 // ─── Middleware ────────────────────────────────────────────────────────────────
+// Statische bestanden (HTML/CSS/JS/logo) en de admin-/privé-pagina's hoeven niet
+// op de database te wachten: alleen /api-verzoeken doen dat.
 let dbReady = null;
-app.use(async (req, res, next) => {
+const ensureDB = async (req, res, next) => {
   if (!dbReady) dbReady = initDB().catch(e => { dbReady = null; throw e; });
   try { await dbReady; next(); } catch (e) {
     console.error('DB init error:', e.message, e.stack);
     res.status(500).json({ error: 'Database niet beschikbaar: ' + e.message });
   }
-});
+};
 
 app.use(express.json());
-app.use('/api', apiLimiter);
-if (!IS_VERCEL) app.use('/uploads', express.static(UPLOAD_DIR));
+app.use('/api', apiLimiter, ensureDB);
+if (!IS_VERCEL) app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '30d', immutable: true }));
 app.use(express.static(PUBLIC_DIR));
 app.use('/admin', express.static(ADMIN_DIR));
 app.get('/prive', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'prive.html')));
 app.get('/admin', (req, res) => res.sendFile(path.join(ADMIN_DIR, 'index.html')));
+
+// Publieke GET-antwoorden mogen kort op de Vercel CDN gecachet worden. Bezoekers
+// krijgen dan meteen een antwoord (zonder op een slapende database te wachten);
+// wijzigingen uit de admin zijn binnen ongeveer een minuut zichtbaar.
+// Alleen geslaagde antwoorden krijgen deze header, zodat een fout nooit gecachet wordt.
+const sendCached = (res, data) => {
+  res.set('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=86400');
+  res.json(data);
+};
 
 // ─── Auth middleware ───────────────────────────────────────────────────────────
 const auth = (req, res, next) => {
@@ -192,65 +215,35 @@ const privateAuth = async (req, res, next) => {
 };
 
 // ─── Public API ────────────────────────────────────────────────────────────────
+// Categorieën (of subcategorieën) met hun cover-foto en aantal foto's.
+// Cover = gekozen cover_photo_id, anders de eerste eigen foto, anders de eerste
+// foto uit een subcategorie.
+const categoryCards = where => sql`
+  SELECT c.*,
+    COALESCE(NULLIF(cov.thumb_url,''), cov.url) AS cover_url,
+    cov.url AS cover_full_url,
+    (SELECT COUNT(*)::int FROM photos
+      WHERE category_id = c.id
+         OR category_id IN (SELECT id FROM categories WHERE parent_id = c.id)) AS photo_count
+  FROM categories c
+  LEFT JOIN LATERAL (
+    SELECT p.url, p.thumb_url FROM photos p
+    WHERE p.id = c.cover_photo_id
+       OR p.category_id = c.id
+       OR p.category_id IN (SELECT id FROM categories WHERE parent_id = c.id)
+    ORDER BY (p.id = c.cover_photo_id) IS TRUE DESC, (p.category_id = c.id) DESC, p.sort_order, p.created_at
+    LIMIT 1
+  ) cov ON TRUE
+  WHERE c.visible = 1 AND ${where}
+  ORDER BY c.sort_order, c.name`;
+
 app.get('/api/categories', async (req, res) => {
   try {
-    const cats = await sql`
-      SELECT c.*,
-        COALESCE(
-          NULLIF(cp.thumb_url,''), cp.url,
-          (SELECT COALESCE(NULLIF(thumb_url,''),url) FROM photos WHERE category_id = c.id ORDER BY sort_order, created_at LIMIT 1),
-          (SELECT COALESCE(NULLIF(thumb_url,''),url) FROM photos WHERE category_id IN (SELECT id FROM categories WHERE parent_id = c.id) ORDER BY sort_order, created_at LIMIT 1)
-        ) AS cover_url,
-        (SELECT COUNT(*)::int FROM photos WHERE category_id = c.id) +
-        (SELECT COUNT(*)::int FROM photos WHERE category_id IN (SELECT id FROM categories WHERE parent_id = c.id)) AS photo_count
-      FROM categories c
-      LEFT JOIN photos cp ON c.cover_photo_id = cp.id
-      WHERE c.visible = 1 AND c.parent_id IS NULL
-      ORDER BY c.sort_order, c.name`;
-    res.json(cats);
+    sendCached(res, await categoryCards(sql`c.parent_id IS NULL`));
   } catch (e) { console.error('GET /api/categories:', e); res.status(500).json({ error: e.message || 'DB fout' }); }
 });
 
-app.get('/api/categories/:slug', async (req, res) => {
-  try {
-    const [cat] = await sql`
-      SELECT c.*, pc.slug AS parent_slug, pc.name AS parent_name
-      FROM categories c LEFT JOIN categories pc ON c.parent_id = pc.id
-      WHERE c.slug = ${req.params.slug} AND c.visible = 1`;
-    if (!cat) return res.status(404).json({ error: 'Niet gevonden' });
-    res.json(cat);
-  } catch (e) { res.status(500).json({ error: 'DB fout' }); }
-});
-
-app.get('/api/categories/:slug/subcategories', async (req, res) => {
-  try {
-    const [cat] = await sql`SELECT id FROM categories WHERE slug = ${req.params.slug}`;
-    if (!cat) return res.status(404).json({ error: 'Niet gevonden' });
-    const subcats = await sql`
-      SELECT c.*,
-        COALESCE(
-          NULLIF(cp.thumb_url,''), cp.url,
-          (SELECT COALESCE(NULLIF(thumb_url,''),url) FROM photos WHERE category_id = c.id ORDER BY sort_order, created_at LIMIT 1),
-          (SELECT COALESCE(NULLIF(thumb_url,''),url) FROM photos WHERE category_id IN (SELECT id FROM categories WHERE parent_id = c.id) ORDER BY sort_order, created_at LIMIT 1)
-        ) AS cover_url,
-        (SELECT COUNT(*)::int FROM photos WHERE category_id = c.id) +
-        (SELECT COUNT(*)::int FROM photos WHERE category_id IN (SELECT id FROM categories WHERE parent_id = c.id)) AS photo_count
-      FROM categories c LEFT JOIN photos cp ON c.cover_photo_id = cp.id
-      WHERE c.parent_id = ${cat.id} AND c.visible = 1
-      ORDER BY c.sort_order, c.name`;
-    res.json(subcats);
-  } catch (e) { res.status(500).json({ error: 'DB fout' }); }
-});
-
-app.get('/api/categories/:slug/photos', async (req, res) => {
-  try {
-    const [cat] = await sql`SELECT id FROM categories WHERE slug = ${req.params.slug}`;
-    if (!cat) return res.status(404).json({ error: 'Niet gevonden' });
-    res.json(await sql`SELECT * FROM photos WHERE category_id = ${cat.id} ORDER BY sort_order, created_at`);
-  } catch (e) { res.status(500).json({ error: 'DB fout' }); }
-});
-
-// Single-request endpoint that returns everything needed for a gallery page
+// Eén request met alles wat een galerijpagina nodig heeft
 app.get('/api/gallery/:slug', async (req, res) => {
   try {
     const [cat] = await sql`
@@ -260,33 +253,25 @@ app.get('/api/gallery/:slug', async (req, res) => {
     if (!cat) return res.status(404).json({ error: 'Niet gevonden' });
 
     const [subcats, photos] = await Promise.all([
-      sql`SELECT c.*,
-          COALESCE(
-            NULLIF(cp.thumb_url,''), cp.url,
-            (SELECT COALESCE(NULLIF(thumb_url,''),url) FROM photos WHERE category_id = c.id ORDER BY sort_order, created_at LIMIT 1),
-            (SELECT COALESCE(NULLIF(thumb_url,''),url) FROM photos WHERE category_id IN (SELECT id FROM categories WHERE parent_id = c.id) ORDER BY sort_order, created_at LIMIT 1)
-          ) AS cover_url,
-          (SELECT COUNT(*)::int FROM photos WHERE category_id = c.id) +
-          (SELECT COUNT(*)::int FROM photos WHERE category_id IN (SELECT id FROM categories WHERE parent_id = c.id)) AS photo_count
-        FROM categories c LEFT JOIN photos cp ON c.cover_photo_id = cp.id
-        WHERE c.parent_id = ${cat.id} AND c.visible = 1
-        ORDER BY c.sort_order, c.name`,
-      sql`SELECT * FROM photos
+      categoryCards(sql`c.parent_id = ${cat.id}`),
+      sql`SELECT id, category_id, url, thumb_url, title, width, height FROM photos
           WHERE category_id = ${cat.id}
-             OR category_id IN (SELECT id FROM categories WHERE parent_id = ${cat.id})
-          ORDER BY category_id, sort_order, created_at`,
+          ORDER BY sort_order, created_at`,
     ]);
 
-    res.json({ cat, subcats, photos });
+    sendCached(res, { cat, subcats, photos });
   } catch (e) { console.error('GET /api/gallery:', e); res.status(500).json({ error: 'DB fout' }); }
 });
 
+const readSettings = async () => {
+  const rows = await sql`SELECT key, value FROM settings`;
+  const obj = {}; rows.forEach(r => (obj[r.key] = r.value));
+  return obj;
+};
+
 app.get('/api/settings', async (req, res) => {
-  try {
-    const rows = await sql`SELECT * FROM settings`;
-    const obj = {}; rows.forEach(r => (obj[r.key] = r.value));
-    res.json(obj);
-  } catch (e) { res.status(500).json({ error: 'DB fout' }); }
+  try { sendCached(res, await readSettings()); }
+  catch (e) { res.status(500).json({ error: 'DB fout' }); }
 });
 
 app.post('/api/contact', contactLimiter, async (req, res) => {
@@ -375,35 +360,30 @@ app.post('/api/admin/upload', auth, upload.single('file'), async (req, res) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     let mainBuffer = req.file.buffer;
     let thumbBuffer = null;
+    let width = null, height = null;
     let contentType = req.file.mimetype || 'image/jpeg';
     let ext = path.extname(req.file.originalname).toLowerCase() || '.jpg';
     try {
-      const processed = await processImage(req.file.buffer);
-      mainBuffer = processed.mainBuffer;
-      thumbBuffer = processed.thumbBuffer;
-      contentType = processed.contentType;
-      ext = processed.ext;
+      ({ mainBuffer, thumbBuffer, width, height, contentType, ext } = await processImage(req.file.buffer));
     } catch (e) {
       console.error('image processing failed, uploading original:', e.message);
     }
     const filename = `${id}${ext}`;
+    const thumbName = `${id}-thumb.webp`;
     if (IS_VERCEL || process.env.BLOB_READ_WRITE_TOKEN) {
-      const blob = await put(filename, mainBuffer, { access: 'public', contentType });
-      let thumbUrl = '';
-      if (thumbBuffer) {
-        const thumbBlob = await put(`${id}-thumb.webp`, thumbBuffer, { access: 'public', contentType: 'image/webp' });
-        thumbUrl = thumbBlob.url;
-      }
-      return res.json({ url: blob.url, thumbUrl });
+      const [blob, thumbBlob] = await Promise.all([
+        put(filename, mainBuffer, { access: 'public', contentType }),
+        thumbBuffer ? put(thumbName, thumbBuffer, { access: 'public', contentType: 'image/webp' }) : null,
+      ]);
+      return res.json({ url: blob.url, thumbUrl: thumbBlob?.url || '', width, height });
     }
     await fs.promises.writeFile(path.join(UPLOAD_DIR, filename), mainBuffer);
     let thumbUrl = '';
     if (thumbBuffer) {
-      const thumbName = `${id}-thumb.webp`;
       await fs.promises.writeFile(path.join(UPLOAD_DIR, thumbName), thumbBuffer);
       thumbUrl = `/uploads/${thumbName}`;
     }
-    res.json({ url: `/uploads/${filename}`, thumbUrl });
+    res.json({ url: `/uploads/${filename}`, thumbUrl, width, height });
   } catch (e) {
     console.error('upload:', e);
     res.status(500).json({ error: 'Upload mislukt: ' + e.message });
@@ -468,7 +448,7 @@ app.post('/api/admin/optimize-storage', auth, async (req, res) => {
         const resp = await fetch(row.url);
         if (!resp.ok) throw new Error('download mislukt: ' + resp.status);
         const original = Buffer.from(await resp.arrayBuffer());
-        const { mainBuffer, thumbBuffer } = await processImage(original);
+        const { mainBuffer, thumbBuffer, width, height } = await processImage(original);
 
         const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         let newUrl, newThumbUrl;
@@ -485,9 +465,9 @@ app.post('/api/admin/optimize-storage', auth, async (req, res) => {
         }
 
         if (table === 'photos') {
-          await sql`UPDATE photos SET url=${newUrl}, thumb_url=${newThumbUrl}, filename=${newUrl} WHERE id=${row.id}`;
+          await sql`UPDATE photos SET url=${newUrl}, thumb_url=${newThumbUrl}, filename=${newUrl}, width=${width}, height=${height} WHERE id=${row.id}`;
         } else {
-          await sql`UPDATE private_photos SET url=${newUrl}, thumb_url=${newThumbUrl}, filename=${newUrl} WHERE id=${row.id}`;
+          await sql`UPDATE private_photos SET url=${newUrl}, thumb_url=${newThumbUrl}, filename=${newUrl}, width=${width}, height=${height} WHERE id=${row.id}`;
         }
         await deleteFile({ url: row.url });
 
@@ -527,6 +507,58 @@ app.post('/api/admin/optimize-storage', auth, async (req, res) => {
   }
 });
 
+// ─── Admin: afmetingen van bestaande foto's aanvullen ─────────────────────────
+// Oudere foto's hebben nog geen breedte/hoogte in de database. De admin roept dit
+// op de achtergrond in kleine batches aan tot "remaining" 0 is. Alleen de kleine
+// thumbnail wordt gedownload en enkel de header ervan uitgelezen.
+app.post('/api/admin/backfill-dimensions', auth, async (req, res) => {
+  const limit = Math.min(parseInt(req.query.limit, 10) || 10, 25);
+  try {
+    const [rows, privateRows] = await Promise.all([
+      sql`SELECT id, url, thumb_url FROM photos WHERE width IS NULL LIMIT ${limit}`,
+      sql`SELECT id, url, thumb_url FROM private_photos WHERE width IS NULL LIMIT ${limit}`,
+    ]);
+
+    async function fillOne(table, row) {
+      let width = 0, height = 0; // 0 = onbekend, zodat we het niet blijven proberen
+      try {
+        const src = row.thumb_url || row.url;
+        let buffer;
+        if (src.startsWith('/uploads/')) {
+          buffer = await fs.promises.readFile(path.join(UPLOAD_DIR, path.basename(src)));
+        } else {
+          const resp = await fetch(src);
+          if (!resp.ok) throw new Error('download mislukt: ' + resp.status);
+          buffer = Buffer.from(await resp.arrayBuffer());
+        }
+        const meta = await sharp(buffer, { failOn: 'none' }).metadata();
+        // EXIF-oriëntatie 5–8 = 90° gedraaid
+        const rotated = meta.orientation >= 5;
+        width = (rotated ? meta.height : meta.width) || 0;
+        height = (rotated ? meta.width : meta.height) || 0;
+      } catch (e) {
+        console.error('backfill-dimensions:', table, row.id, e.message);
+      }
+      if (table === 'photos') await sql`UPDATE photos SET width=${width}, height=${height} WHERE id=${row.id}`;
+      else await sql`UPDATE private_photos SET width=${width}, height=${height} WHERE id=${row.id}`;
+    }
+
+    await Promise.all([
+      ...rows.map(r => fillOne('photos', r)),
+      ...privateRows.map(r => fillOne('private_photos', r)),
+    ]);
+
+    const [[{ a }], [{ b }]] = await Promise.all([
+      sql`SELECT COUNT(*)::int AS a FROM photos WHERE width IS NULL`,
+      sql`SELECT COUNT(*)::int AS b FROM private_photos WHERE width IS NULL`,
+    ]);
+    res.json({ processed: rows.length + privateRows.length, remaining: a + b });
+  } catch (e) {
+    console.error('backfill-dimensions:', e);
+    res.status(500).json({ error: e.message || 'Mislukt' });
+  }
+});
+
 // ─── Admin: photos ─────────────────────────────────────────────────────────────
 app.get('/api/admin/photos', auth, async (req, res) => {
   try {
@@ -536,6 +568,12 @@ app.get('/api/admin/photos', auth, async (req, res) => {
       : await sql`SELECT * FROM photos ORDER BY created_at DESC`);
   } catch (e) { res.status(500).json({ error: 'DB fout' }); }
 });
+
+// Breedte/hoogte uit een upload-resultaat (null = onbekend, wordt later aangevuld)
+const dims = item => {
+  const w = parseInt(item?.width, 10), h = parseInt(item?.height, 10);
+  return w > 0 && h > 0 ? { width: w, height: h } : { width: null, height: null };
+};
 
 app.post('/api/admin/photos', auth, async (req, res) => {
   const { category_id, urls } = req.body;
@@ -547,7 +585,8 @@ app.post('/api/admin/photos', auth, async (req, res) => {
     const inserted = await Promise.all(urls.map(async (item, i) => {
       const url = typeof item === 'string' ? item : item.url;
       const thumbUrl = typeof item === 'string' ? '' : (item.thumbUrl || '');
-      const [row] = await sql`INSERT INTO photos (category_id,filename,url,thumb_url,sort_order) VALUES (${category_id||null},${url},${url},${thumbUrl},${max_order+i+1}) RETURNING id,filename,url,thumb_url`;
+      const { width, height } = dims(item);
+      const [row] = await sql`INSERT INTO photos (category_id,filename,url,thumb_url,width,height,sort_order) VALUES (${category_id||null},${url},${url},${thumbUrl},${width},${height},${max_order+i+1}) RETURNING id,filename,url,thumb_url`;
       return row;
     }));
     res.json(inserted);
@@ -581,6 +620,12 @@ app.post('/api/admin/photos/reorder', auth, async (req, res) => {
 });
 
 // ─── Admin: settings ───────────────────────────────────────────────────────────
+// Ongecachete variant voor de admin, zodat net opgeslagen waarden meteen zichtbaar zijn.
+app.get('/api/admin/settings', auth, async (req, res) => {
+  try { res.json(await readSettings()); }
+  catch (e) { res.status(500).json({ error: 'DB fout' }); }
+});
+
 app.put('/api/admin/settings', auth, async (req, res) => {
   try {
     await Promise.all(Object.entries(req.body).map(([k, v]) =>
@@ -676,7 +721,8 @@ app.post('/api/admin/private-photos', auth, async (req, res) => {
     const inserted = await Promise.all(urls.map(async (item, i) => {
       const url = typeof item === 'string' ? item : item.url;
       const thumbUrl = typeof item === 'string' ? '' : (item.thumbUrl || '');
-      const [row] = await sql`INSERT INTO private_photos (gallery_id,filename,url,thumb_url,sort_order) VALUES (${gallery_id},${url},${url},${thumbUrl},${max_order+i+1}) RETURNING id,filename,url,thumb_url`;
+      const { width, height } = dims(item);
+      const [row] = await sql`INSERT INTO private_photos (gallery_id,filename,url,thumb_url,width,height,sort_order) VALUES (${gallery_id},${url},${url},${thumbUrl},${width},${height},${max_order+i+1}) RETURNING id,filename,url,thumb_url`;
       return row;
     }));
     res.json(inserted);
@@ -709,7 +755,7 @@ app.get('/api/private/photos', privateAuth, async (req, res) => {
   try {
     const [gallery] = await sql`SELECT id,name,description,event_date FROM private_galleries WHERE id=${req.galleryId}`;
     if (!gallery) return res.status(404).json({ error: 'Galerij niet gevonden' });
-    const photos = await sql`SELECT * FROM private_photos WHERE gallery_id=${req.galleryId} ORDER BY sort_order,created_at`;
+    const photos = await sql`SELECT id, url, thumb_url, width, height FROM private_photos WHERE gallery_id=${req.galleryId} ORDER BY sort_order,created_at`;
     res.json({ gallery, photos });
   } catch (e) { res.status(500).json({ error: 'DB fout' }); }
 });
