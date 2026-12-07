@@ -63,16 +63,21 @@ const UPLOAD_DIR = path.join(__dirname, '..', 'uploads');
 if (!IS_VERCEL && !fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 // ─── File delete ───────────────────────────────────────────────────────────────
-async function deleteFile(photo) {
-  try {
-    const url = photo.url || '';
-    if (url.startsWith('https://') && (url.includes('vercel-blob') || url.includes('public.blob.vercel'))) {
-      await del(url);
-    }
-  } catch (e) {
-    console.error('deleteFile:', e.message);
+const isBlobUrl = url => typeof url === 'string' && url.startsWith('https://') &&
+  (url.includes('vercel-blob') || url.includes('public.blob.vercel'));
+
+// Verwijdert de grote versie én de thumbnail van een of meer foto's uit Blob storage.
+async function deleteFiles(photos) {
+  const urls = [...new Set(photos.flatMap(p => [p.url, p.thumb_url]).filter(isBlobUrl))];
+  for (let i = 0; i < urls.length; i += 500) {
+    try { await del(urls.slice(i, i + 500)); }
+    catch (e) { console.error('deleteFiles:', e.message); }
   }
 }
+const deleteFile = photo => deleteFiles([photo]);
+
+// Lijst met id's uit een request (voor het opslaan van een nieuwe volgorde)
+const idList = v => (Array.isArray(v) ? v : []).map(n => parseInt(n, 10)).filter(n => n > 0).slice(0, 5000);
 
 // ─── Image processing (resize + compress → veel minder Blob-opslag & sneller laden) ─
 // Genereert een gecomprimeerde "main" versie (voor lightbox/volledig scherm) en een
@@ -333,7 +338,13 @@ app.get('/api/admin/categories', auth, async (req, res) => {
     } else {
       res.json(await sql`
         SELECT c.*, COUNT(p.id)::int AS photo_count,
-          (EXISTS (SELECT 1 FROM categories ch WHERE ch.parent_id = c.id)) AS has_children
+          (EXISTS (SELECT 1 FROM categories ch WHERE ch.parent_id = c.id)) AS has_children,
+          (SELECT COALESCE(NULLIF(cp.thumb_url,''), cp.url) FROM photos cp
+            WHERE cp.id = c.cover_photo_id
+               OR cp.category_id = c.id
+               OR cp.category_id IN (SELECT id FROM categories WHERE parent_id = c.id)
+            ORDER BY (cp.id = c.cover_photo_id) IS TRUE DESC, (cp.category_id = c.id) DESC, cp.sort_order, cp.created_at
+            LIMIT 1) AS cover_url
         FROM categories c LEFT JOIN photos p ON p.category_id=c.id
         GROUP BY c.id ORDER BY c.sort_order,c.name`);
     }
@@ -370,14 +381,33 @@ app.put('/api/admin/categories/:id', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: 'DB fout' }); }
 });
 
+// Volgorde van categorieën / evenementen / subcategorieën opslaan
+app.post('/api/admin/categories/reorder', auth, async (req, res) => {
+  const ids = idList(req.body.ids);
+  if (!ids.length) return res.status(400).json({ error: 'Geen id\'s' });
+  try {
+    await sql`UPDATE categories AS c SET sort_order = x.ord
+      FROM unnest(${ids}::int[]) WITH ORDINALITY AS x(id, ord) WHERE c.id = x.id`;
+    res.json({ success: true });
+  } catch (e) { console.error('reorder categories:', e); res.status(500).json({ error: 'DB fout' }); }
+});
+
+// Verwijdert de categorie met alles eronder (subcategorieën en hun foto's)
 app.delete('/api/admin/categories/:id', auth, async (req, res) => {
   try {
-    const photos = await sql`SELECT filename,url FROM photos WHERE category_id=${req.params.id}`;
-    await Promise.all(photos.map(deleteFile));
-    await sql`DELETE FROM photos WHERE category_id=${req.params.id}`;
-    await sql`DELETE FROM categories WHERE id=${req.params.id}`;
+    const ids = (await sql`
+      WITH RECURSIVE t AS (
+        SELECT id, 0 AS depth FROM categories WHERE id = ${req.params.id}
+        UNION ALL
+        SELECT c.id, t.depth + 1 FROM categories c JOIN t ON c.parent_id = t.id WHERE t.depth < 10
+      ) SELECT id FROM t`).map(r => r.id);
+    if (!ids.length) return res.json({ success: true });
+    const photos = await sql`SELECT url, thumb_url FROM photos WHERE category_id IN ${sql(ids)}`;
+    await deleteFiles(photos);
+    await sql`DELETE FROM photos WHERE category_id IN ${sql(ids)}`;
+    await sql`DELETE FROM categories WHERE id IN ${sql(ids)}`;
     res.json({ success: true });
-  } catch (e) { res.status(500).json({ error: 'DB fout' }); }
+  } catch (e) { console.error('delete category:', e); res.status(500).json({ error: 'DB fout' }); }
 });
 
 app.put('/api/admin/categories/:id/cover', auth, async (req, res) => {
@@ -647,10 +677,13 @@ app.delete('/api/admin/photos/:id', auth, async (req, res) => {
 });
 
 app.post('/api/admin/photos/reorder', auth, async (req, res) => {
+  const ids = idList(req.body.photo_ids);
+  if (!ids.length) return res.status(400).json({ error: 'Geen foto\'s' });
   try {
-    await Promise.all(req.body.photo_ids.map((id, i) => sql`UPDATE photos SET sort_order=${i+1} WHERE id=${id}`));
+    await sql`UPDATE photos AS p SET sort_order = x.ord
+      FROM unnest(${ids}::int[]) WITH ORDINALITY AS x(id, ord) WHERE p.id = x.id`;
     res.json({ success: true });
-  } catch (e) { res.status(500).json({ error: 'DB fout' }); }
+  } catch (e) { console.error('reorder photos:', e); res.status(500).json({ error: 'DB fout' }); }
 });
 
 // ─── Admin: settings ───────────────────────────────────────────────────────────
@@ -694,11 +727,19 @@ app.get('/api/admin/private-galleries', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: 'DB fout' }); }
 });
 
+// Toegangscode uit het formulier (leeg = niet aanpassen / automatisch). Elke code
+// moet uniek zijn, want de klant logt enkel met de code in.
+const cleanCode = v => (typeof v === 'string' ? v.trim().slice(0, 64) : '');
+const codeInUse = async (code, exceptId = 0) =>
+  (await sql`SELECT 1 FROM private_galleries WHERE password = ${code} AND id <> ${exceptId} LIMIT 1`).length > 0;
+
 app.post('/api/admin/private-galleries', auth, async (req, res) => {
   const { name, description, event_date } = req.body;
   if (!name?.trim()) return res.status(400).json({ error: 'Naam is verplicht' });
-  const password = Math.random().toString(36).slice(2, 10);
+  const password = cleanCode(req.body.password) || Math.random().toString(36).slice(2, 10);
+  if (password.length < 4) return res.status(400).json({ error: 'De toegangscode moet minstens 4 tekens hebben' });
   try {
+    if (await codeInUse(password)) return res.status(400).json({ error: 'Deze toegangscode is al in gebruik bij een andere galerij' });
     const [row] = await sql`INSERT INTO private_galleries (name,description,password,event_date) VALUES (${name.trim()},${description||''},${password},${event_date||''}) RETURNING id,password`;
     res.json({ id: row.id, password: row.password });
   } catch (e) { res.status(500).json({ error: 'DB fout' }); }
@@ -708,15 +749,21 @@ app.put('/api/admin/private-galleries/:id', auth, async (req, res) => {
   const { name, description, event_date } = req.body;
   if (!name?.trim()) return res.status(400).json({ error: 'Naam is verplicht' });
   try {
-    await sql`UPDATE private_galleries SET name=${name.trim()},description=${description||''},event_date=${event_date||''} WHERE id=${req.params.id}`;
+    const password = cleanCode(req.body.password);
+    if (password) {
+      if (password.length < 4) return res.status(400).json({ error: 'De toegangscode moet minstens 4 tekens hebben' });
+      if (await codeInUse(password, req.params.id)) return res.status(400).json({ error: 'Deze toegangscode is al in gebruik bij een andere galerij' });
+    }
+    await sql`UPDATE private_galleries SET name=${name.trim()},description=${description||''},event_date=${event_date||''},
+      password=COALESCE(${password || null}::text, password) WHERE id=${req.params.id}`;
     res.json({ success: true });
   } catch (e) { res.status(500).json({ error: 'DB fout' }); }
 });
 
 app.delete('/api/admin/private-galleries/:id', auth, async (req, res) => {
   try {
-    const photos = await sql`SELECT filename,url FROM private_photos WHERE gallery_id=${req.params.id}`;
-    await Promise.all(photos.map(deleteFile));
+    const photos = await sql`SELECT url, thumb_url FROM private_photos WHERE gallery_id=${req.params.id}`;
+    await deleteFiles(photos);
     await sql`DELETE FROM private_photos WHERE gallery_id=${req.params.id}`;
     await sql`DELETE FROM private_galleries WHERE id=${req.params.id}`;
     res.json({ success: true });
@@ -761,6 +808,16 @@ app.post('/api/admin/private-photos', auth, async (req, res) => {
     }));
     res.json(inserted);
   } catch (e) { res.status(500).json({ error: 'DB fout' }); }
+});
+
+app.post('/api/admin/private-photos/reorder', auth, async (req, res) => {
+  const ids = idList(req.body.photo_ids);
+  if (!ids.length) return res.status(400).json({ error: 'Geen foto\'s' });
+  try {
+    await sql`UPDATE private_photos AS p SET sort_order = x.ord
+      FROM unnest(${ids}::int[]) WITH ORDINALITY AS x(id, ord) WHERE p.id = x.id`;
+    res.json({ success: true });
+  } catch (e) { console.error('reorder private photos:', e); res.status(500).json({ error: 'DB fout' }); }
 });
 
 app.delete('/api/admin/private-photos/:id', auth, async (req, res) => {
