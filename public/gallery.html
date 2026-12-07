@@ -10,13 +10,16 @@
   <meta property="og:image" content="/images/logo.png">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/png" href="/images/logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=Inter:wght@300;400;500&display=swap">
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body data-page="gallery">
 
   <header class="site-header">
     <div class="header-inner">
-      <a href="/" class="site-logo" id="site-logo"><img src="/images/logo.png" alt="Arnoud Bex Photography"></a>
+      <a href="/" class="site-logo" id="site-logo"><img src="/images/logo.webp" alt="Arnoud Bex Photography" width="1200" height="371"></a>
       <div class="social-links"></div>
       <nav class="site-nav" id="site-nav"></nav>
       <button class="hamburger" id="hamburger" aria-label="Menu">
@@ -35,7 +38,11 @@
       </a>
     </div>
 
-    <div class="gallery-grid" id="gallery-grid"></div>
+    <div class="gallery-grid" id="gallery-grid">
+      <div class="skeleton gallery-skeleton"></div>
+      <div class="skeleton gallery-skeleton"></div>
+      <div class="skeleton gallery-skeleton"></div>
+    </div>
   </main>
 
   <!-- Lightbox -->
@@ -62,6 +69,7 @@
     <a href="/privacy.html" class="footer-legal-link">Privacyverklaring</a>
   </footer>
 
+  <script src="/js/photos.js"></script>
   <script src="/js/main.js"></script>
   <script>document.getElementById('footer-year').textContent = new Date().getFullYear();</script>
 </body>

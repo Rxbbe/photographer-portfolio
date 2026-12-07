@@ -6,6 +6,9 @@
   <title>Privé Galerij - Arnoud Bex</title>
   <meta name="robots" content="noindex, nofollow">
   <link rel="icon" type="image/png" href="/images/logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=Inter:wght@300;400;500&display=swap">
   <link rel="stylesheet" href="/css/style.css">
   <style>
     .prive-login {
@@ -72,7 +75,7 @@
     }
     .prive-logout-btn:hover { color: #0a0a0a; }
     .prive-logout-btn svg { width: 14px; height: 14px; fill: currentColor; }
-    .prive-empty { text-align: center; padding: 6rem 2rem; color: #888; }
+    .prive-empty { flex: 1; text-align: center; padding: 6rem 2rem; color: #888; }
     .lb-download {
       position: fixed; bottom: 1.5rem; right: 1.5rem;
       background: rgba(255,255,255,0.15); color: white;
@@ -90,7 +93,7 @@
   <!-- Login -->
   <div class="prive-login" id="prive-login" style="display:none">
     <div class="prive-login-card">
-      <a href="/" class="prive-login-logo" id="prive-site-name"><img src="/images/logo.png" alt="Arnoud Bex Photography"></a>
+      <a href="/" class="prive-login-logo" id="prive-site-name"><img src="/images/logo.webp" alt="Arnoud Bex Photography" width="1200" height="371"></a>
       <svg class="prive-lock-icon" viewBox="0 0 24 24">
         <path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>
       </svg>
@@ -109,7 +112,7 @@
   <div class="prive-gallery" id="prive-gallery">
     <header class="site-header">
       <div class="header-inner">
-        <a href="/" class="site-logo" id="gallery-site-name"><img src="/images/logo.png" alt="Arnoud Bex Photography"></a>
+        <a href="/" class="site-logo" id="gallery-site-name"><img src="/images/logo.webp" alt="Arnoud Bex Photography" width="1200" height="371"></a>
         <nav class="site-nav" id="site-nav"></nav>
         <button class="hamburger" id="hamburger" aria-label="Menu">
           <span></span><span></span><span></span>
@@ -164,17 +167,20 @@
     </a>
   </div>
 
+  <script src="/js/photos.js"></script>
   <script>
     const TOKEN_KEY = 'prive_token';
-    let photos = [];
-    let lbIndex = 0;
-    let touchStartX = 0;
+
+    // Instellingen en (bij een bewaarde sessie) de foto's tegelijk ophalen
+    const settingsPromise = fetch('/api/settings').then(r => r.json()).catch(() => ({}));
 
     async function boot() {
-      const settings = await fetch('/api/settings').then(r => r.json()).catch(() => ({}));
-      const siteName = settings.site_name || 'Fotograaf';
-      document.title = `Privé Galerij — ${siteName}`;
       document.getElementById('footer-year').textContent = new Date().getFullYear();
+      settingsPromise.then(settings => {
+        if (!document.getElementById('prive-gallery').classList.contains('visible')) {
+          document.title = `Privé Galerij — ${settings.site_name || 'Fotograaf'}`;
+        }
+      });
 
       const token = localStorage.getItem(TOKEN_KEY);
       if (token) {
@@ -220,16 +226,14 @@
     async function loadGallery(token) {
       const res = await fetch('/api/private/photos', {
         headers: { Authorization: `Bearer ${token}` },
-      });
+      }).catch(() => null);
 
-      if (!res.ok) {
+      if (!res?.ok) {
         localStorage.removeItem(TOKEN_KEY);
         return false;
       }
 
-      const data = await res.json();
-      photos = data.photos;
-      const gallery = data.gallery;
+      const { gallery, photos } = await res.json();
 
       document.getElementById('gallery-name').textContent = gallery.name;
       document.getElementById('gallery-desc').textContent = gallery.description || '';
@@ -244,18 +248,18 @@
       const count = photos.length;
       document.getElementById('gallery-count').textContent = `${count} foto${count !== 1 ? "'s" : ''}`;
 
-      const grid = document.getElementById('prive-grid');
-      if (!photos.length) {
-        grid.innerHTML = '<div class="prive-empty">Er zijn nog geen foto\'s toegevoegd aan jouw galerij.</div>';
-      } else {
-        renderGrid(grid, photos);
-      }
-
+      // Eerst zichtbaar maken, zodat de grid de juiste breedte kent
       buildNav();
       document.getElementById('prive-gallery').classList.add('visible');
       document.getElementById('prive-login').style.display = 'none';
       window.scrollTo(0, 0);
-      initLightbox();
+
+      const grid = document.getElementById('prive-grid');
+      if (!photos.length) {
+        grid.innerHTML = '<div class="prive-empty">Er zijn nog geen foto\'s toegevoegd aan jouw galerij.</div>';
+      } else {
+        renderGalleryGrid(grid, photos, createLightbox(photos));
+      }
       return true;
     }
 
@@ -269,7 +273,10 @@
       document.getElementById('prive-submit').textContent = 'Toegang';
     });
 
+    let navBuilt = false;
     async function buildNav() {
+      if (navBuilt) return;
+      navBuilt = true;
       const nav = document.getElementById('site-nav');
       const cats = await fetch('/api/categories').then(r => r.json()).catch(() => []);
       let links = `<a href="/">Home</a><a href="/about.html">Over mij</a>`;
@@ -284,74 +291,6 @@
 
       window.addEventListener('scroll', () => {
         document.querySelector('.site-header')?.classList.toggle('scrolled', window.scrollY > 20);
-      });
-    }
-
-    function renderGrid(grid, items) {
-      const OVERLAY = `<svg viewBox="0 0 24 24" style="width:32px;height:32px;fill:white"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>`;
-      let i = 0;
-      function nextChunk() {
-        const frag = document.createDocumentFragment();
-        const end = Math.min(i + 20, items.length);
-        for (; i < end; i++) {
-          const p = items[i];
-          const item = document.createElement('div');
-          item.className = 'gallery-item';
-          item.dataset.index = i;
-          const img = document.createElement('img');
-          img.src = p.thumb_url || p.url; img.alt = ''; img.loading = i < 8 ? 'eager' : 'lazy'; img.decoding = 'async';
-          const overlay = document.createElement('div');
-          overlay.className = 'gallery-item-overlay';
-          overlay.innerHTML = OVERLAY;
-          item.append(img, overlay);
-          item.addEventListener('click', () => openLightbox(+item.dataset.index));
-          frag.appendChild(item);
-        }
-        grid.appendChild(frag);
-        if (i < items.length) requestAnimationFrame(nextChunk);
-      }
-      requestAnimationFrame(nextChunk);
-    }
-
-    function openLightbox(index) {
-      lbIndex = index; renderLightbox();
-      document.getElementById('lightbox').classList.add('open');
-      document.body.style.overflow = 'hidden';
-    }
-    function closeLightbox() {
-      document.getElementById('lightbox').classList.remove('open');
-      document.body.style.overflow = '';
-    }
-    function moveLightbox(dir) {
-      lbIndex = (lbIndex + dir + photos.length) % photos.length;
-      renderLightbox();
-    }
-    function renderLightbox() {
-      const p = photos[lbIndex];
-      const img = document.getElementById('lb-img');
-      img.src = p.url; img.alt = '';
-      document.getElementById('lb-counter').textContent = `${lbIndex + 1} / ${photos.length}`;
-      document.getElementById('lb-download').href = p.url;
-      img.style.animation = 'none'; img.offsetHeight; img.style.animation = '';
-    }
-    function initLightbox() {
-      document.getElementById('lb-close').addEventListener('click', closeLightbox);
-      document.getElementById('lb-prev').addEventListener('click', () => moveLightbox(-1));
-      document.getElementById('lb-next').addEventListener('click', () => moveLightbox(1));
-      document.getElementById('lightbox').addEventListener('click', e => {
-        if (e.target === document.getElementById('lightbox')) closeLightbox();
-      });
-      document.addEventListener('keydown', e => {
-        if (!document.getElementById('lightbox').classList.contains('open')) return;
-        if (e.key === 'Escape') closeLightbox();
-        if (e.key === 'ArrowLeft') moveLightbox(-1);
-        if (e.key === 'ArrowRight') moveLightbox(1);
-      });
-      const lb = document.getElementById('lightbox');
-      lb.addEventListener('touchstart', e => { touchStartX = e.touches[0].clientX; }, { passive: true });
-      lb.addEventListener('touchend', e => {
-        const dx = e.changedTouches[0].clientX - touchStartX;
-        if (Math.abs(dx) > 50) moveLightbox(dx < 0 ? 1 : -1);
       });
     }
 
