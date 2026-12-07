@@ -363,7 +363,7 @@ async function refreshCategories() {
   list.innerHTML = cats.map(c => `
     <div class="cat-row" data-id="${c.id}">
       <div>
-        <div class="cat-row-name">${c.name} ${!c.visible ? '<span style="color:#aaa;font-size:.75rem">(verborgen)</span>' : ''}</div>
+        <div class="cat-row-name">${c.name} ${!c.visible ? '<span style="color:#aaa;font-size:.75rem">(verborgen)</span>' : ''}${c.downloadable ? ' <span style="color:#aaa;font-size:.75rem">(downloadbaar)</span>' : ''}</div>
         <div class="cat-row-slug">/gallery.html?slug=${c.slug}</div>
       </div>
       <div class="cat-row-count">${c.photo_count} foto${c.photo_count !== 1 ? "'s" : ''}</div>
@@ -403,6 +403,7 @@ function openCatModal(cat = null) {
     form.elements.description.value = cat.description || '';
     form.elements.sort_order.value = cat.sort_order;
     form.elements.visible.checked = !!cat.visible;
+    form.elements.downloadable.checked = !!cat.downloadable;
   }
   document.getElementById('cat-modal').classList.add('open');
   form.elements.name.focus();
@@ -421,6 +422,7 @@ async function saveCat(e) {
     description: form.elements.description.value,
     sort_order: +form.elements.sort_order.value,
     visible: form.elements.visible.checked,
+    downloadable: form.elements.downloadable.checked,
   };
 
   if (id) {
@@ -585,6 +587,10 @@ function initEventsPage() {
     if (e.target === document.getElementById('event-modal')) closeEventModal();
   });
   document.getElementById('event-form').addEventListener('submit', saveEvent);
+  // Kleur kiezen zet "eigen achtergrondkleur" meteen aan
+  document.getElementById('event-bg-color').addEventListener('input', () => {
+    document.getElementById('event-use-bg').checked = true;
+  });
   initSubcatModal();
 }
 
@@ -623,7 +629,7 @@ async function loadEvents() {
         <div class="private-gallery-info">
           <div class="private-gallery-name">${escHtml(ev.name)}</div>
           <div class="private-gallery-meta">
-            ${ev.event_date ? formatDateShort(ev.event_date) + ' · ' : ''}${ev.photo_count} foto${ev.photo_count !== 1 ? "'s" : ''}${ev.description ? ' · ' + escHtml(ev.description) : ''}
+            ${ev.event_date ? formatDateShort(ev.event_date) + ' · ' : ''}${ev.photo_count} foto${ev.photo_count !== 1 ? "'s" : ''}${ev.description ? ' · ' + escHtml(ev.description) : ''}${ev.downloadable ? ' · Downloadbaar' : ''}${ev.bg_color ? ` · <span title="Achtergrondkleur" style="display:inline-block;width:.8em;height:.8em;border-radius:50%;vertical-align:-1px;border:1px solid #ccc;background:${ev.bg_color}"></span>` : ''}
           </div>
         </div>
         <div class="private-gallery-expand">
@@ -895,6 +901,9 @@ function openEventModal(event = null) {
     form.elements.event_date.value = event.event_date || '';
     form.elements.description.value = event.description || '';
     form.elements.sort_order.value = event.sort_order;
+    form.elements.downloadable.checked = !!event.downloadable;
+    form.elements.use_bg_color.checked = !!event.bg_color;
+    if (event.bg_color) form.elements.bg_color.value = event.bg_color;
   }
   document.getElementById('event-modal').classList.add('open');
   form.elements.name.focus();
@@ -915,6 +924,8 @@ async function saveEvent(e) {
     sort_order: +form.elements.sort_order.value,
     visible: true,
     parent_id: evenementenCatId,
+    downloadable: form.elements.downloadable.checked,
+    bg_color: form.elements.use_bg_color.checked ? form.elements.bg_color.value : '',
   };
 
   if (id) {
@@ -1001,6 +1012,7 @@ function openSubcatModal(eventId, subcat = null) {
     form.elements.id.value = subcat.id;
     form.elements.name.value = subcat.name;
     form.elements.sort_order.value = subcat.sort_order;
+    form.elements.downloadable.checked = !!subcat.downloadable;
     if (subcat.banner_url) {
       const pos = subcat.banner_position ? parseInt(subcat.banner_position) : 50;
       document.getElementById('subcat-banner-url').value = subcat.banner_url;
@@ -1034,6 +1046,7 @@ async function saveSubcat(e) {
     event_date: '',
     banner_url: document.getElementById('subcat-banner-url').value,
     banner_position: document.getElementById('subcat-banner-position').value + '%',
+    downloadable: form.elements.downloadable.checked,
   };
 
   if (id) {

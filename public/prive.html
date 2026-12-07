@@ -76,16 +76,6 @@
     .prive-logout-btn:hover { color: #0a0a0a; }
     .prive-logout-btn svg { width: 14px; height: 14px; fill: currentColor; }
     .prive-empty { flex: 1; text-align: center; padding: 6rem 2rem; color: #888; }
-    .lb-download {
-      position: fixed; bottom: 1.5rem; right: 1.5rem;
-      background: rgba(255,255,255,0.15); color: white;
-      border: 1px solid rgba(255,255,255,0.3); padding: 0.5rem 1rem;
-      font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase;
-      cursor: pointer; transition: background 0.2s; font-family: var(--sans);
-      display: flex; align-items: center; gap: 0.4rem; text-decoration: none;
-    }
-    .lb-download:hover { background: rgba(255,255,255,0.25); }
-    .lb-download svg { width: 14px; height: 14px; fill: currentColor; }
   </style>
 </head>
 <body>
@@ -161,10 +151,6 @@
     <button class="lightbox-btn lightbox-next" id="lb-next" aria-label="Volgende">
       <svg width="24" height="24" viewBox="0 0 24 24" fill="white"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
     </button>
-    <a class="lb-download" id="lb-download" href="#" download target="_blank">
-      <svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
-      Downloaden
-    </a>
   </div>
 
   <script src="/js/photos.js"></script>
