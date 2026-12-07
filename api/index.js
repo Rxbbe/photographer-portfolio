@@ -24,7 +24,10 @@ if (!process.env.ADMIN_PASSWORD_HASH && !process.env.ADMIN_PASSWORD) {
 const JWT_SECRET = process.env.JWT_SECRET;
 const ADMIN_HASH = process.env.ADMIN_PASSWORD_HASH || bcrypt.hashSync(process.env.ADMIN_PASSWORD, 10);
 
-const sql = postgres(process.env.DATABASE_URL, { max: 1, idle_timeout: 20, connect_timeout: 10, ssl: 'require', onnotice: () => {} });
+// prepare: false → geen server-side prepared statements. Die gaan stuk ("cached plan must not
+// change result type") zodra er een kolom bijkomt terwijl een verbinding nog open
+// staat, en ze passen ook niet goed bij de connection pooler van Neon.
+const sql = postgres(process.env.DATABASE_URL, { max: 1, idle_timeout: 20, connect_timeout: 10, ssl: 'require', prepare: false, onnotice: () => {} });
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
