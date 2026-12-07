@@ -301,6 +301,9 @@ function placeSort(s) {
   const under = document.elementFromPoint(s.x, s.y);
   const target = under?.closest('[data-sort-id]');
   if (!target || target === s.item || !s.container.contains(target)) return;
+  // Een item dat nog naar zijn nieuwe plek schuift, staat visueel nog op de oude plek.
+  // Daar niet op reageren, anders springt het heen en weer (vooral bij naar links slepen).
+  if (+target.dataset.flipUntil > performance.now()) return;
   const items = $$('[data-sort-id]', s.container);
   const animate = items.length < 250;
   const first = animate ? new Map(items.map(el => [el, el.getBoundingClientRect()])) : null;
@@ -313,6 +316,7 @@ function placeSort(s) {
     const a = first.get(el), b = el.getBoundingClientRect();
     const dx = a.left - b.left, dy = a.top - b.top;
     if (!dx && !dy) return;
+    el.dataset.flipUntil = performance.now() + 200;
     el.style.transition = 'none';
     el.style.transform = `translate(${dx}px, ${dy}px)`;
     requestAnimationFrame(() => {
