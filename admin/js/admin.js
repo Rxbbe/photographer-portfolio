@@ -764,7 +764,9 @@ async function viewCategory(id) {
   if (!cat.visible) facts.push(`<span class="chip chip-warn">${icon('hidden')}Verborgen op de website</span>`);
   if (cat.downloadable) facts.push(`<span class="chip chip-ok">${icon('download')}Downloadbaar</span>`);
   else if (downloadFrom.length) facts.push(`<span class="chip chip-ok" title="Ingesteld bij ${esc(downloadFrom.join(', '))}">${icon('download')}Downloadbaar via ${esc(downloadFrom[downloadFrom.length - 1])}</span>`);
-  if (cat.bg_color) facts.push(`<span class="chip"><span class="dot" style="background:${esc(cat.bg_color)}"></span>Eigen achtergrond</span>`);
+  if (cat.banner_url) facts.push(`<span class="chip chip-img"><span class="thumb" style="background-image:url('${esc(cat.banner_url)}')"></span>Bannerfoto</span>`);
+  if (cat.banner_color) facts.push(`<span class="chip"><span class="dot" style="background:${esc(cat.banner_color)}"></span>Kleur titelbanner</span>`);
+  if (cat.bg_color) facts.push(`<span class="chip"><span class="dot" style="background:${esc(cat.bg_color)}"></span>Achtergrondkleur</span>`);
 
   const CK = childKind ? KIND[childKind] : null;
   const childHelp = childKind === 'event'
@@ -815,6 +817,8 @@ async function viewCategory(id) {
     menu: (p, anchor) => openMenu(anchor, [
       { icon: 'star', label: cat.cover_photo_id === p.id ? `Is de cover van ${cat.name}` : `Coverfoto van ${cat.name}`, onClick: () => setCover(cat, p.id) },
       parent && !isEventsRoot(parent) ? { icon: 'star', label: `Coverfoto van ${parent.name}`, onClick: () => setCover(parent, p.id) } : null,
+      { icon: 'image', label: cat.banner_url === p.url ? `Is de banner van ${cat.name}` : `Als banner van ${cat.name}`, onClick: () => setBanner(cat, p) },
+      parent && !isEventsRoot(parent) ? { icon: 'image', label: `Als banner van ${parent.name}`, onClick: () => setBanner(parent, p) } : null,
       { icon: 'external', label: 'Foto openen', onClick: () => window.open(p.url, '_blank', 'noopener') },
       '-',
       { icon: 'trash', label: 'Verwijderen', danger: true, onClick: () => deletePhotos([p.id], pid => `/api/admin/photos/${pid}`) },
@@ -855,6 +859,8 @@ function photoTile(p, cat = null, parent = null) {
   const badges = [];
   if (cat && cat.cover_photo_id === p.id) badges.push('<span class="badge badge-dark">Cover</span>');
   if (parent && !isEventsRoot(parent) && parent.cover_photo_id === p.id) badges.push(`<span class="badge">Cover ${esc(parent.name)}</span>`);
+  if (cat && cat.banner_url && cat.banner_url === p.url) badges.push('<span class="badge badge-dark">Banner</span>');
+  if (parent && !isEventsRoot(parent) && parent.banner_url && parent.banner_url === p.url) badges.push(`<span class="badge">Banner ${esc(parent.name)}</span>`);
   return `
     <div class="tile" data-sort-id="${p.id}" data-id="${p.id}">
       <img src="${esc(thumbOf(p))}" alt="" loading="lazy" draggable="false">
@@ -862,6 +868,23 @@ function photoTile(p, cat = null, parent = null) {
       <button type="button" class="tile-more" aria-label="Acties">${icon('more')}</button>
       <span class="tile-check">${icon('check')}</span>
     </div>`;
+}
+
+// Eén of meer velden van een categorie wijzigen (de API verwacht alle velden)
+function updateCategory(cat, changes) {
+  return api('PUT', `/api/admin/categories/${cat.id}`, {
+    name: cat.name, description: cat.description || '', sort_order: cat.sort_order ?? 0,
+    visible: !!cat.visible, parent_id: cat.parent_id || null, event_date: cat.event_date || '',
+    banner_url: cat.banner_url || '', banner_position: cat.banner_position || '50%',
+    ...changes,
+  });
+}
+
+async function setBanner(cat, photo) {
+  const r = await updateCategory(cat, { banner_url: photo.url, banner_position: '50%' });
+  if (r?.error) return toast(r.error, true);
+  toast(`Banner van ${cat.name} ingesteld. Uitsnede aanpassen kan bij Instellingen.`);
+  rerender();
 }
 
 async function setCover(cat, photoId) {
@@ -1058,6 +1081,9 @@ function openCategorySheet({ kind, cat = null, parent = null }) {
   const inherited = parent ? [...ancestors(parent), parent].filter(a => a.downloadable).map(a => a.name) : [];
   const bannerPos = parseInt(c.banner_position, 10);
   const pos = Number.isFinite(bannerPos) ? bannerPos : 50;
+  const chain = parent ? [...ancestors(parent), parent].reverse() : [];
+  const inheritedBanner = chain.find(a => a.banner_color) || null;
+  const inheritedBg = chain.find(a => a.bg_color) || null;
 
   const body = `
     <div class="field">
@@ -1075,37 +1101,48 @@ function openCategorySheet({ kind, cat = null, parent = null }) {
       <label for="f-desc">Beschrijving <span class="opt">optioneel</span></label>
       <textarea id="f-desc" name="description" rows="3" placeholder="${kind === 'event' ? 'bv. Ceremonie en receptie' : 'Korte tekst onder de titel op de website'}">${esc(c.description || '')}</textarea>
     </div>` : ''}
-    ${kind === 'subcat' ? `
-    <div class="field">
-      <label>Bannerfoto <span class="opt">optioneel</span></label>
-      <input type="hidden" name="banner_url" value="${esc(c.banner_url || '')}">
-      <div class="banner-preview" id="banner-preview" style="${c.banner_url ? `background-image:url('${esc(c.banner_url)}');background-position:center ${pos}%` : ''}">
-        <span id="banner-name">${esc(c.name || 'Naam subcategorie')}</span>
-      </div>
-      <div class="banner-tools">
-        <button type="button" class="btn btn-outline btn-sm" id="banner-pick">${icon('upload')}<span id="banner-pick-label">${c.banner_url ? 'Andere foto' : 'Foto kiezen'}</span></button>
-        <button type="button" class="btn btn-ghost btn-sm" id="banner-remove" ${c.banner_url ? '' : 'hidden'}>Verwijderen</button>
-      </div>
-      <div class="range-row" id="banner-pos-row" ${c.banner_url ? '' : 'hidden'}>
-        <label for="banner-pos">Uitsnede</label>
-        <input type="range" id="banner-pos" name="banner_pos" min="0" max="100" value="${pos}">
-      </div>
-      <div class="progress-slot" id="banner-progress"></div>
-    </div>` : ''}
 
     <div class="switches">
       ${switchRow('visible', 'Zichtbaar op de website', 'Uitzetten verbergt deze pagina voor bezoekers.', !!c.visible)}
       ${switchRow('downloadable', "Foto's downloadbaar", inherited.length
         ? `Staat al aan bij ${esc(inherited.join(', '))}, dus downloaden kan hier sowieso.`
         : 'Bezoekers krijgen een downloadknop bij elke foto. Geldt ook voor alles eronder.', !!c.downloadable)}
-      ${kind === 'event' ? `
-      <div class="switch-row">
-        <span class="switch-text"><span>Eigen achtergrondkleur</span><small>Voor de evenementpagina en zijn subcategorieën. De tekstkleur past zich aan.</small></span>
-        <span class="color-pick">
-          <input type="color" name="bg_color" value="${esc(c.bg_color || '#f5efe6')}" aria-label="Kleur">
-          <span class="switch"><input type="checkbox" name="use_bg" ${c.bg_color ? 'checked' : ''}><span class="switch-ui"></span></span>
-        </span>
-      </div>` : ''}
+    </div>
+    <div class="sheet-section">
+      <h3>Uiterlijk op de website</h3>
+      <div class="field">
+        <label>Titelbanner <span class="opt">bovenaan de pagina, achter de titel</span></label>
+        <input type="hidden" name="banner_url" value="${esc(c.banner_url || '')}">
+        <div class="banner-preview" id="banner-preview">
+          <span id="banner-name">${esc(c.name || 'Titel')}</span>
+        </div>
+        <div class="banner-tools">
+          <button type="button" class="btn btn-outline btn-sm" id="banner-pick">${icon('upload')}<span id="banner-pick-label">${c.banner_url ? 'Andere foto' : 'Bannerfoto kiezen'}</span></button>
+          <button type="button" class="btn btn-ghost btn-sm" id="banner-remove" ${c.banner_url ? '' : 'hidden'}>Foto weghalen</button>
+        </div>
+        <div class="range-row" id="banner-pos-row" ${c.banner_url ? '' : 'hidden'}>
+          <label for="banner-pos">Uitsnede</label>
+          <input type="range" id="banner-pos" name="banner_pos" min="0" max="100" value="${pos}">
+        </div>
+        <div class="progress-slot" id="banner-progress"></div>
+        <small>Tip: je kan ook bij een foto op ⋯ tikken en "Als banner van …" kiezen.</small>
+      </div>
+      <div class="switches">
+        <div class="switch-row">
+          <span class="switch-text"><span>Kleur van de titelbanner</span><small>${inheritedBanner ? `Nu overgenomen van ${esc(inheritedBanner.name)}. ` : ''}Achter de titel als er geen bannerfoto is. Geldt ook voor alles eronder.</small></span>
+          <span class="color-pick">
+            <input type="color" name="banner_color" value="${esc(c.banner_color || inheritedBanner?.banner_color || '#e9e4dc')}" aria-label="Kleur titelbanner">
+            <span class="switch"><input type="checkbox" name="use_banner_color" ${c.banner_color ? 'checked' : ''}><span class="switch-ui"></span></span>
+          </span>
+        </div>
+        <div class="switch-row">
+          <span class="switch-text"><span>Achtergrondkleur van de pagina</span><small>${inheritedBg ? `Nu overgenomen van ${esc(inheritedBg.name)}. ` : ''}Geldt ook voor alles eronder. De tekstkleur past zich aan.</small></span>
+          <span class="color-pick">
+            <input type="color" name="bg_color" value="${esc(c.bg_color || inheritedBg?.bg_color || '#f5efe6')}" aria-label="Achtergrondkleur">
+            <span class="switch"><input type="checkbox" name="use_bg" ${c.bg_color ? 'checked' : ''}><span class="switch-ui"></span></span>
+          </span>
+        </div>
+      </div>
     </div>`;
 
   openSheet({
@@ -1127,8 +1164,9 @@ function openCategorySheet({ kind, cat = null, parent = null }) {
       },
     },
     onMount: form => {
-      if (kind === 'event') form.elements.bg_color.addEventListener('input', () => { form.elements.use_bg.checked = true; });
-      if (kind === 'subcat') bindBannerEditor(form);
+      form.elements.bg_color.addEventListener('input', () => { form.elements.use_bg.checked = true; });
+      form.elements.banner_color.addEventListener('input', () => { form.elements.use_banner_color.checked = true; });
+      bindBannerEditor(form, pos);
     },
     onSubmit: async form => {
       const f = form.elements;
@@ -1139,11 +1177,12 @@ function openCategorySheet({ kind, cat = null, parent = null }) {
         visible: f.visible.checked,
         parent_id: parent ? parent.id : null,
         event_date: f.event_date ? f.event_date.value : (c.event_date || ''),
-        banner_url: f.banner_url ? f.banner_url.value : (c.banner_url || ''),
-        banner_position: f.banner_pos ? f.banner_pos.value + '%' : (c.banner_position || '50%'),
+        banner_url: f.banner_url.value,
+        banner_position: f.banner_pos.value + '%',
         downloadable: f.downloadable.checked,
+        bg_color: f.use_bg.checked ? f.bg_color.value : '',
+        banner_color: f.use_banner_color.checked ? f.banner_color.value : '',
       };
-      if (kind === 'event') data.bg_color = f.use_bg.checked ? f.bg_color.value : '';
       if (!data.name) { toast('Geef een naam op', true); return false; }
       const r = isNew ? await api('POST', '/api/admin/categories', data) : await api('PUT', `/api/admin/categories/${cat.id}`, data);
       if (r?.error) { toast(r.error, true); return false; }
@@ -1159,26 +1198,38 @@ function openCategorySheet({ kind, cat = null, parent = null }) {
 function bindBannerEditor(form) {
   const preview = $('#banner-preview');
   const pos = $('#banner-pos');
-  const setPos = () => { preview.style.backgroundPosition = `center ${pos.value}%`; };
-  pos.addEventListener('input', setPos);
-  form.elements.name.addEventListener('input', () => { $('#banner-name').textContent = form.elements.name.value || 'Naam subcategorie'; });
+  const f = form.elements;
+  const paint = () => {
+    const url = f.banner_url.value;
+    preview.style.backgroundImage = url ? `url('${url.replace(/'/g, '%27')}')` : '';
+    preview.style.backgroundPosition = `center ${pos.value}%`;
+    preview.style.backgroundColor = f.use_banner_color.checked ? f.banner_color.value : '';
+    preview.classList.toggle('has-img', !!url);
+    const c = f.use_banner_color.checked ? f.banner_color.value : '#efece6';
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+    preview.classList.toggle('dark', !url && (0.299 * r + 0.587 * g + 0.114 * b) < 140);
+  };
+  paint();
+  pos.addEventListener('input', paint);
+  f.banner_color.addEventListener('input', paint);
+  f.use_banner_color.addEventListener('change', paint);
+  f.name.addEventListener('input', () => { $('#banner-name').textContent = f.name.value || 'Titel'; });
   $('#banner-remove').onclick = () => {
-    form.elements.banner_url.value = '';
-    preview.style.backgroundImage = '';
+    f.banner_url.value = '';
     $('#banner-remove').hidden = true;
     $('#banner-pos-row').hidden = true;
-    $('#banner-pick-label').textContent = 'Foto kiezen';
+    $('#banner-pick-label').textContent = 'Bannerfoto kiezen';
+    paint();
   };
   $('#banner-pick').onclick = () => pickFiles(async files => {
     const ui = progressUI($('#banner-progress'), 1);
     try {
       const [up] = await directUpload(files.slice(0, 1), d => ui.update(d));
-      form.elements.banner_url.value = up.url;
-      preview.style.backgroundImage = `url('${up.url}')`;
-      setPos();
+      f.banner_url.value = up.url;
       $('#banner-remove').hidden = false;
       $('#banner-pos-row').hidden = false;
       $('#banner-pick-label').textContent = 'Andere foto';
+      paint();
       ui.done('');
     } catch (err) {
       ui.done('');

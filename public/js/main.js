@@ -153,6 +153,28 @@ function applyPageBackground(color) {
   document.body.classList.add('custom-bg');
 }
 
+// Titelbanner bovenaan: eigen bannerfoto en/of eigen kleur (ingesteld in de admin)
+function applyHeaderBanner(cat) {
+  const header = document.querySelector('.gallery-header');
+  if (!header) return;
+  const color = /^#[0-9a-f]{6}$/i.test(cat.header_bg || '') ? cat.header_bg : '';
+  if (color) {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255)
+      .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.4;
+    header.style.setProperty('--header-bg', color);
+    header.style.setProperty('--header-fg', dark ? '#f5f5f5' : '#0a0a0a');
+    header.style.setProperty('--header-muted', dark ? 'rgba(255,255,255,0.7)' : 'rgba(10,10,10,0.6)');
+    header.classList.add('has-color');
+  }
+  if (cat.banner_url && /^(https:\/\/|\/uploads\/)/.test(cat.banner_url)) {
+    const pos = /^\d{1,3}%$/.test(cat.banner_position || '') ? cat.banner_position : '50%';
+    header.style.setProperty('--banner-img', `url("${cat.banner_url.replace(/"/g, '%22')}")`);
+    header.style.setProperty('--banner-pos', pos);
+    header.classList.add('has-banner');
+  }
+}
+
 // ── Gallery page ──────────────────────────────────────────────────────────────
 async function initGallery() {
   if (!currentSlug) { window.location.href = '/'; return; }
@@ -178,6 +200,7 @@ async function initGallery() {
     }
 
     applyPageBackground(cat.page_bg);
+    applyHeaderBanner(cat);
     const dl = document.getElementById('lb-download');
     if (dl) dl.hidden = !cat.can_download;
 

@@ -213,12 +213,15 @@ button.link { padding: 0; }
 .banner-preview {
   position: relative; height: 120px; border-radius: var(--radius-sm); overflow: hidden;
   display: flex; align-items: center; justify-content: center;
-  background: var(--bg) center 50% / cover no-repeat; border: 1px dashed var(--line-2);
+  background: #efece6 center 50% / cover no-repeat; border: 1px solid var(--line);
 }
-.banner-preview[style*="background-image"] { border: 0; }
-.banner-preview[style*="background-image"]::before { content: ''; position: absolute; inset: 0; background: rgba(0,0,0,.28); }
-.banner-preview span { position: relative; font-weight: 700; font-size: 1.05rem; color: var(--muted); }
-.banner-preview[style*="background-image"] span { color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.5); }
+.banner-preview.has-img::before { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,.25), rgba(0,0,0,.5)); }
+.banner-preview span { position: relative; font-family: var(--serif); font-weight: 600; font-size: 1.4rem; color: var(--ink); }
+.banner-preview.dark span, .banner-preview.has-img span { color: #fff; }
+.banner-preview.has-img span { text-shadow: 0 2px 8px rgba(0,0,0,.5); }
+.sheet-section { margin-top: 1.4rem; padding-top: 1.2rem; border-top: 1px solid var(--line); }
+.sheet-section h3 { font-size: .95rem; font-weight: 600; margin-bottom: .8rem; }
+.chip-img .thumb { width: 22px; height: 16px; border-radius: 3px; background: center / cover; margin-left: -.3rem; }
 .banner-tools { display: flex; gap: .5rem; margin-top: .5rem; }
 .range-row { display: flex; align-items: center; gap: .75rem; margin-top: .5rem; }
 .range-row label { font-size: .8rem; color: var(--muted); }
