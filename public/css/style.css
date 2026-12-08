@@ -430,3 +430,27 @@ body.custom-bg .back-link:hover,
 body.custom-bg .footer-social a:hover,
 body.custom-bg .footer-legal-link:hover { color: var(--page-fg); }
 body.custom-bg .site-footer { background: transparent; border-color: rgba(128,128,128,0.25); }
+
+/* Titelbanner met eigen kleur en/of bannerfoto (ingesteld in de admin) */
+.gallery-header.has-color,
+body.custom-bg .gallery-header.has-color { background: var(--header-bg); color: var(--header-fg); }
+.gallery-header.has-color p,
+.gallery-header.has-color .back-link,
+body.custom-bg .gallery-header.has-color p,
+body.custom-bg .gallery-header.has-color .back-link { color: var(--header-muted); }
+.gallery-header.has-color .back-link:hover,
+body.custom-bg .gallery-header.has-color .back-link:hover { color: var(--header-fg); }
+.gallery-header.has-banner,
+body.custom-bg .gallery-header.has-banner {
+  position: relative; isolation: isolate; color: #fff;
+  background: var(--header-bg, #222) var(--banner-img) center var(--banner-pos, 50%) / cover no-repeat;
+  padding-top: 9rem; padding-bottom: 4rem;
+}
+.gallery-header.has-banner::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(rgba(0,0,0,.25), rgba(0,0,0,.5)); }
+.gallery-header.has-banner h1 { text-shadow: 0 2px 16px rgba(0,0,0,.35); }
+.gallery-header.has-banner p,
+.gallery-header.has-banner .back-link,
+body.custom-bg .gallery-header.has-banner p,
+body.custom-bg .gallery-header.has-banner .back-link { color: rgba(255,255,255,.85); }
+.gallery-header.has-banner .back-link:hover,
+body.custom-bg .gallery-header.has-banner .back-link:hover { color: #fff; }
