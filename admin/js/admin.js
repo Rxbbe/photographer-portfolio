@@ -764,6 +764,7 @@ async function viewCategory(id) {
   if (!cat.visible) facts.push(`<span class="chip chip-warn">${icon('hidden')}Verborgen op de website</span>`);
   if (cat.downloadable) facts.push(`<span class="chip chip-ok">${icon('download')}Downloadbaar</span>`);
   else if (downloadFrom.length) facts.push(`<span class="chip chip-ok" title="Ingesteld bij ${esc(downloadFrom.join(', '))}">${icon('download')}Downloadbaar via ${esc(downloadFrom[downloadFrom.length - 1])}</span>`);
+  if (!cat.parent_id && cat.cover_url) facts.push(`<span class="chip chip-img" title="Deze foto staat bij ${esc(cat.name)} op de hoofdpagina"><span class="thumb" style="background-image:url('${esc(cat.cover_url)}')"></span>Coverfoto hoofdpagina${cat.cover_photo_id ? '' : ' (automatisch)'}</span>`);
   if (cat.banner_url) facts.push(`<span class="chip chip-img"><span class="thumb" style="background-image:url('${esc(cat.banner_url)}')"></span>Bannerfoto</span>`);
   if (cat.banner_color) facts.push(`<span class="chip"><span class="dot" style="background:${esc(cat.banner_color)}"></span>Kleur titelbanner</span>`);
   if (cat.bg_color) facts.push(`<span class="chip"><span class="dot" style="background:${esc(cat.bg_color)}"></span>Achtergrondkleur</span>`);
@@ -780,6 +781,7 @@ async function viewCategory(id) {
   $('#view').innerHTML = `
     <div class="facts">${facts.join('')}</div>
     ${cat.description ? `<p class="intro">${esc(cat.description)}</p>` : ''}
+    ${isEventsRoot(cat) ? `<p class="hint subtle">${icon('star')}<span>De coverfoto op de hoofdpagina kies je in een evenement: tik bij een foto op ⋯ en kies "Coverfoto van ${esc(cat.name)} (hoofdpagina)".</span></p>` : ''}
 
     ${showChildren ? `
     <section class="section">
@@ -809,6 +811,7 @@ async function viewCategory(id) {
     if (cg) makeSortable(cg, { onSort: saveCategoryOrder });
   }
   $('#add-first-sub')?.addEventListener('click', createChild);
+  const top = ancestors(cat)[0] || null;
   if (showPhotos) bindPhotoSection({
     photos,
     upload: files => uploadToCategory(cat.id, files, $('#photo-progress')),
@@ -817,6 +820,8 @@ async function viewCategory(id) {
     menu: (p, anchor) => openMenu(anchor, [
       { icon: 'star', label: cat.cover_photo_id === p.id ? `Is de cover van ${cat.name}` : `Coverfoto van ${cat.name}`, onClick: () => setCover(cat, p.id) },
       parent && !isEventsRoot(parent) ? { icon: 'star', label: `Coverfoto van ${parent.name}`, onClick: () => setCover(parent, p.id) } : null,
+      top && top !== parent && top !== cat ? { icon: 'star', label: top.cover_photo_id === p.id ? `Is de cover van ${top.name} (hoofdpagina)` : `Coverfoto van ${top.name} (hoofdpagina)`, onClick: () => setCover(top, p.id) } : null,
+      isEventsRoot(parent) ? { icon: 'star', label: parent.cover_photo_id === p.id ? `Is de cover van ${parent.name} (hoofdpagina)` : `Coverfoto van ${parent.name} (hoofdpagina)`, onClick: () => setCover(parent, p.id) } : null,
       { icon: 'image', label: cat.banner_url === p.url ? `Is de banner van ${cat.name}` : `Als banner van ${cat.name}`, onClick: () => setBanner(cat, p) },
       parent && !isEventsRoot(parent) ? { icon: 'image', label: `Als banner van ${parent.name}`, onClick: () => setBanner(parent, p) } : null,
       { icon: 'external', label: 'Foto openen', onClick: () => window.open(p.url, '_blank', 'noopener') },
@@ -858,7 +863,9 @@ function photoSectionHtml({ title, help, photos, tile }) {
 function photoTile(p, cat = null, parent = null) {
   const badges = [];
   if (cat && cat.cover_photo_id === p.id) badges.push('<span class="badge badge-dark">Cover</span>');
-  if (parent && !isEventsRoot(parent) && parent.cover_photo_id === p.id) badges.push(`<span class="badge">Cover ${esc(parent.name)}</span>`);
+  if (parent && parent.cover_photo_id === p.id) badges.push(`<span class="badge">Cover ${esc(parent.name)}</span>`);
+  const top = cat && ancestors(cat)[0];
+  if (top && top !== parent && top.cover_photo_id === p.id) badges.push(`<span class="badge">Cover ${esc(top.name)}</span>`);
   if (cat && cat.banner_url && cat.banner_url === p.url) badges.push('<span class="badge badge-dark">Banner</span>');
   if (parent && !isEventsRoot(parent) && parent.banner_url && parent.banner_url === p.url) badges.push(`<span class="badge">Banner ${esc(parent.name)}</span>`);
   return `
