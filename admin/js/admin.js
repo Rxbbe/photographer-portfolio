@@ -1262,7 +1262,7 @@ async function viewPrivateList() {
           <span class="row-title">${esc(g.name)}</span>
           <span class="row-sub">${[g.event_date ? formatDateShort(g.event_date) : '', fotos(g.photo_count), g.description ? esc(g.description) : ''].filter(Boolean).join(' · ')}</span>
         </span>
-        <span class="code-chip" title="Toegangscode"><code>${esc(g.password)}</code>
+        <span class="code-chip" title="Toegangscode"><code>${esc(g.password || 'nieuwe code nodig')}</code>
           <button type="button" class="icon-btn small copy-code" data-code="${esc(g.password)}" aria-label="Code kopiëren">${icon('copy')}</button>
         </span>
         <span class="row-chevron">${icon('chevron')}</span>
@@ -1308,7 +1308,7 @@ async function viewPrivateGallery(id) {
     <section class="panel access">
       <div class="access-code">
         <span class="label">Toegangscode</span>
-        <code>${esc(g.password)}</code>
+        <code>${esc(g.password || 'Niet leesbaar, maak een nieuwe code')}</code>
       </div>
       <div class="access-actions">
         <button type="button" class="btn btn-outline btn-sm" id="copy-code">${icon('copy')}<span>Code kopiëren</span></button>
@@ -1369,7 +1369,7 @@ function openPrivateSheet(g = null) {
       <div class="field">
         <label for="p-code">Toegangscode</label>
         <div class="input-with-btn">
-          <input id="p-code" name="password" required minlength="${g ? 4 : 6}" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" class="mono" value="${esc(g?.password || randomCode())}">
+          <input id="p-code" name="password" ${g && !g.password ? 'placeholder="Niet leesbaar, vul een nieuwe in"' : 'required'} minlength="${g ? 4 : 6}" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" class="mono" value="${esc(g ? g.password : randomCode())}">
           <button type="button" class="btn btn-outline" id="p-gen" title="Willekeurige code" aria-label="Willekeurige code">${icon('refresh')}</button>
         </div>
         <small>De klant logt hiermee in op /prive. Elke galerij heeft een eigen code.</small>
@@ -1506,7 +1506,7 @@ async function viewSettings() {
 
     <section class="panel maintenance">
       <div class="panel-head"><h2>Back-up</h2></div>
-      <p class="muted">Download een kopie van alle teksten, categorieën, berichten en privé galerijen. De foto's zelf zitten er niet in. Het bestand bevat klantgegevens en toegangscodes, dus bewaar het op een veilige plek.</p>
+      <p class="muted">Download een kopie van alle teksten, categorieën, berichten en privé galerijen. De foto's zelf zitten er niet in. Het bestand bevat klantgegevens, dus bewaar het op een veilige plek. Toegangscodes staan er versleuteld in.</p>
       <div class="maint-row">
         <button type="button" class="btn btn-outline btn-sm" id="backup-btn">${icon('download')}<span>Back-up downloaden</span></button>
       </div>

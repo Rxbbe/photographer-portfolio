@@ -59,6 +59,56 @@ function randomCode(length = 10) {
   return Array.from({ length }, () => chars[crypto.randomInt(chars.length)]).join('');
 }
 
+// ─── Toegangscodes van privégalerijen versleutelen ────────────────────────────
+// De fotograaf moet een code kunnen opzoeken, dus versleutelen we ze (AES-256-GCM) in
+// plaats van ze te hashen. code_hash dient om een galerij snel op code te vinden.
+// De sleutel is CODE_KEY, of anders JWT_SECRET. Wijzigt die, dan zijn bestaande codes
+// niet meer leesbaar en moet de fotograaf per galerij een nieuwe code maken.
+// Previews delen de database met de live site: die schrijven bewust nog leesbare codes,
+// zodat testen nooit iets kapotmaakt op een live versie die versleuteling nog niet kent.
+const ENCRYPT_CODES = !IS_VERCEL || process.env.VERCEL_ENV === 'production';
+const CODE_PREFIX = 'enc:v1:';
+const codeKeyFor = use => Buffer.from(crypto.hkdfSync('sha256', process.env.CODE_KEY || JWT_SECRET, '', `gallery-code-${use}`, 32));
+const CODE_KEY = codeKeyFor('encrypt');
+const CODE_HASH_KEY = codeKeyFor('lookup');
+const hashCode = code => crypto.createHmac('sha256', CODE_HASH_KEY).update(code).digest('base64url');
+
+function encryptCode(code) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', CODE_KEY, iv);
+  const body = Buffer.concat([cipher.update(code, 'utf8'), cipher.final()]);
+  return CODE_PREFIX + Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64url');
+}
+
+// Geeft de leesbare code terug, of '' als die met de huidige sleutel niet te lezen is
+function readCode(stored) {
+  if (!stored?.startsWith(CODE_PREFIX)) return stored || '';
+  try {
+    const data = Buffer.from(stored.slice(CODE_PREFIX.length), 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', CODE_KEY, data.subarray(0, 12));
+    decipher.setAuthTag(data.subarray(12, 28));
+    return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString('utf8');
+  } catch { return ''; }
+}
+
+// Kolomwaarden om een code op te slaan
+const codeColumns = code => (ENCRYPT_CODES
+  ? { password: encryptCode(code), code_hash: hashCode(code) }
+  : { password: code, code_hash: null });
+
+// Voorwaarde "deze galerij heeft deze code", voor versleutelde én nog leesbare rijen
+const hasCode = code => sql`((password LIKE ${CODE_PREFIX + '%'} AND code_hash = ${hashCode(code)})
+  OR (password NOT LIKE ${CODE_PREFIX + '%'} AND password = ${code}))`;
+
+// Zet nog leesbare codes om. Elke rij wordt alleen aangepast als de code intussen
+// niet gewijzigd is, dus dit mag op meerdere servers tegelijk lopen.
+async function encryptExistingCodes() {
+  if (!ENCRYPT_CODES) return;
+  const rows = await sql`SELECT id, password FROM private_galleries WHERE password <> '' AND password NOT LIKE ${CODE_PREFIX + '%'}`;
+  for (const { id, password } of rows)
+    await sql`UPDATE private_galleries SET ${sql(codeColumns(password))} WHERE id = ${id} AND password = ${password}`;
+}
+
 // ─── Rate limiting ─────────────────────────────────────────────────────────────
 // Op Vercel draaien er meerdere kopieën van de server naast elkaar, elk met een eigen
 // geheugen. Voor de logins en het contactformulier tellen we daarom in de database,
@@ -205,6 +255,9 @@ async function initDB() {
     created_at TIMESTAMP DEFAULT NOW()
   )`;
 
+  await sql`ALTER TABLE private_galleries ADD COLUMN IF NOT EXISTS code_hash TEXT`;
+  await encryptExistingCodes();
+
   await sql`CREATE TABLE IF NOT EXISTS private_photos (
     id SERIAL PRIMARY KEY, gallery_id INTEGER REFERENCES private_galleries(id),
     filename TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
@@ -304,7 +357,7 @@ const auth = (req, res, next) => {
   } catch { res.status(401).json({ error: 'Sessie verlopen' }); }
 };
 
-const galleryVersion = g => fingerprint(`gallery:${g.id}:${g.password}`);
+const galleryVersion = g => fingerprint(`gallery:${g.id}:${readCode(g.password) || g.password}`);
 const privateAuth = async (req, res, next) => {
   const token = bearer(req);
   if (!token) return res.status(401).json({ error: 'Niet ingelogd' });
@@ -856,10 +909,11 @@ app.delete('/api/admin/contacts/:id', auth, async (req, res) => {
 // ─── Admin: private galleries ──────────────────────────────────────────────────
 app.get('/api/admin/private-galleries', auth, async (req, res) => {
   try {
-    res.json(await sql`
+    const rows = await sql`
       SELECT g.*, COUNT(p.id)::int AS photo_count
       FROM private_galleries g LEFT JOIN private_photos p ON p.gallery_id=g.id
-      GROUP BY g.id ORDER BY g.created_at DESC`);
+      GROUP BY g.id ORDER BY g.created_at DESC`;
+    res.json(rows.map(({ code_hash, ...g }) => ({ ...g, password: readCode(g.password) })));
   } catch (e) { res.status(500).json({ error: 'DB fout' }); }
 });
 
@@ -868,7 +922,7 @@ app.get('/api/admin/private-galleries', auth, async (req, res) => {
 const cleanCode = v => str(v, 64);
 const MIN_CODE = 6;
 const codeInUse = async (code, exceptId = 0) =>
-  (await sql`SELECT 1 FROM private_galleries WHERE password = ${code} AND id <> ${exceptId} LIMIT 1`).length > 0;
+  (await sql`SELECT 1 FROM private_galleries WHERE ${hasCode(code)} AND id <> ${exceptId} LIMIT 1`).length > 0;
 
 app.post('/api/admin/private-galleries', auth, async (req, res) => {
   const name = str(req.body.name, 120), description = str(req.body.description, 2000), event_date = str(req.body.event_date, 40);
@@ -877,8 +931,8 @@ app.post('/api/admin/private-galleries', auth, async (req, res) => {
   if (password.length < MIN_CODE) return res.status(400).json({ error: `De toegangscode moet minstens ${MIN_CODE} tekens hebben` });
   try {
     if (await codeInUse(password)) return res.status(400).json({ error: 'Deze toegangscode is al in gebruik bij een andere galerij' });
-    const [row] = await sql`INSERT INTO private_galleries (name,description,password,event_date) VALUES (${name},${description},${password},${event_date}) RETURNING id,password`;
-    res.json({ id: row.id, password: row.password });
+    const [row] = await sql`INSERT INTO private_galleries ${sql({ name, description, event_date, ...codeColumns(password) })} RETURNING id`;
+    res.json({ id: row.id, password });
   } catch (e) { res.status(500).json({ error: 'DB fout' }); }
 });
 
@@ -889,12 +943,12 @@ app.put('/api/admin/private-galleries/:id', auth, async (req, res) => {
     const password = cleanCode(req.body.password);
     const [current] = await sql`SELECT password FROM private_galleries WHERE id=${req.params.id}`;
     // Bestaande (kortere) codes blijven werken; de minimumlengte geldt voor nieuwe codes
-    if (password && password !== current?.password) {
+    const changed = password && password !== readCode(current?.password);
+    if (changed) {
       if (password.length < MIN_CODE) return res.status(400).json({ error: `De toegangscode moet minstens ${MIN_CODE} tekens hebben` });
       if (await codeInUse(password, req.params.id)) return res.status(400).json({ error: 'Deze toegangscode is al in gebruik bij een andere galerij' });
     }
-    await sql`UPDATE private_galleries SET name=${name},description=${description},event_date=${event_date},
-      password=COALESCE(${password || null}::text, password) WHERE id=${req.params.id}`;
+    await sql`UPDATE private_galleries SET ${sql({ name, description, event_date, ...(changed ? codeColumns(password) : {}) })} WHERE id=${req.params.id}`;
     res.json({ success: true });
   } catch (e) { res.status(500).json({ error: 'DB fout' }); }
 });
@@ -912,7 +966,7 @@ app.delete('/api/admin/private-galleries/:id', auth, async (req, res) => {
 app.post('/api/admin/private-galleries/:id/reset-password', auth, async (req, res) => {
   const newPw = randomCode();
   try {
-    await sql`UPDATE private_galleries SET password=${newPw} WHERE id=${req.params.id}`;
+    await sql`UPDATE private_galleries SET ${sql(codeColumns(newPw))} WHERE id=${req.params.id}`;
     res.json({ password: newPw });
   } catch (e) { res.status(500).json({ error: 'DB fout' }); }
 });
@@ -964,7 +1018,7 @@ app.post('/api/private/login', loginLimiter('private-login'), async (req, res) =
   const password = cleanCode(req.body.password);
   if (!password) return res.status(400).json({ error: 'Wachtwoord vereist' });
   try {
-    const [gallery] = await sql`SELECT id, password FROM private_galleries WHERE password = ${password}`;
+    const [gallery] = await sql`SELECT id, password FROM private_galleries WHERE ${hasCode(password)}`;
     if (!gallery) return res.status(401).json({ error: 'Ongeldig wachtwoord' });
     const token = jwt.sign({ galleryId: gallery.id, v: galleryVersion(gallery) }, JWT_SECRET, { expiresIn: '30d' });
     await req.forgiveAttempt();
