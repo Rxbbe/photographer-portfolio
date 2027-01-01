@@ -126,8 +126,6 @@ body::after {
   transition: box-shadow var(--transition);
 }
 .cat-card:hover { box-shadow: 0 12px 32px rgba(10,10,10,0.18); }
-.cat-card--featured { grid-column: 1 / 3; aspect-ratio: 4/3; }
-.cat-card--featured + .cat-card { grid-column: 3; aspect-ratio: unset; }
 
 .cat-card img {
   width: 100%; height: 100%; object-fit: cover;
@@ -280,11 +278,6 @@ body::after {
 }
 .about-image { position: relative; }
 .about-image img { width: 100%; aspect-ratio: 4/5; object-fit: cover; }
-.about-image-accent {
-  position: absolute; bottom: -1.5rem; right: -1.5rem;
-  width: 60%; aspect-ratio: 4/5; object-fit: cover; z-index: -1;
-  border: 6px solid var(--white);
-}
 
 .about-page-header {
   background: var(--light); padding: 6rem 2rem 3rem; text-align: center;
@@ -323,8 +316,6 @@ body::after {
 .btn:active { transform: scale(0.97); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn:disabled:active { transform: none; }
-.btn-outline { background: var(--white); color: var(--black); }
-.btn-outline:hover { background: var(--black); color: var(--white); }
 
 .form-message { padding: 0.85rem 1rem; font-size: 0.9rem; margin-top: 0.5rem; }
 .form-message.success { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
@@ -406,7 +397,6 @@ body::after {
   .cat-card-desc, .cat-card-count { display: none; }
 
   .about-section, .contact-section { grid-template-columns: 1fr; gap: 2.5rem; }
-  .about-image-accent { display: none; }
 
   .hero { padding: 5rem 1.5rem 3rem; }
   #gallery-desc { min-height: 3.2em; }
