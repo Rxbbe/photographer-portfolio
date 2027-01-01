@@ -61,7 +61,7 @@ function formatDateTime(str) {
 }
 function randomCode() {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
-  const buf = new Uint32Array(8);
+  const buf = new Uint32Array(10);
   crypto.getRandomValues(buf);
   return [...buf].map(n => chars[n % chars.length]).join('');
 }
@@ -1369,7 +1369,7 @@ function openPrivateSheet(g = null) {
       <div class="field">
         <label for="p-code">Toegangscode</label>
         <div class="input-with-btn">
-          <input id="p-code" name="password" required minlength="4" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" class="mono" value="${esc(g?.password || randomCode())}">
+          <input id="p-code" name="password" required minlength="${g ? 4 : 6}" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" class="mono" value="${esc(g?.password || randomCode())}">
           <button type="button" class="btn btn-outline" id="p-gen" title="Willekeurige code" aria-label="Willekeurige code">${icon('refresh')}</button>
         </div>
         <small>De klant logt hiermee in op /prive. Elke galerij heeft een eigen code.</small>
@@ -1504,6 +1504,14 @@ async function viewSettings() {
       </div>
     </section>
 
+    <section class="panel maintenance">
+      <div class="panel-head"><h2>Back-up</h2></div>
+      <p class="muted">Download een kopie van alle teksten, categorieën, berichten en privé galerijen. De foto's zelf zitten er niet in. Het bestand bevat klantgegevens en toegangscodes, dus bewaar het op een veilige plek.</p>
+      <div class="maint-row">
+        <button type="button" class="btn btn-outline btn-sm" id="backup-btn">${icon('download')}<span>Back-up downloaden</span></button>
+      </div>
+    </section>
+
     <section class="panel hide-desktop">
       <button type="button" class="btn btn-outline btn-block" id="logout-2">${icon('logout')}<span>Uitloggen</span></button>
     </section>`;
@@ -1525,6 +1533,19 @@ async function viewSettings() {
     stateEl.classList.remove('warn');
   });
   $('#logout-2').onclick = logout;
+
+  $('#backup-btn').onclick = async () => {
+    const btn = $('#backup-btn');
+    btn.disabled = true;
+    const data = await api('GET', '/api/admin/backup');
+    btn.disabled = false;
+    if (!data || data.error) return toast(data?.error || 'Back-up mislukt', true);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    a.download = `back-up-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  };
 
   $('#profile-btn').onclick = () => pickFiles(async files => {
     const slot = $('#profile-progress');

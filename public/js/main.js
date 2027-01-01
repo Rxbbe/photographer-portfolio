@@ -11,10 +11,18 @@ const galleryPromise = document.body.dataset.page === 'gallery' && currentSlug
   ? fetchJSON(`/api/gallery/${encodeURIComponent(currentSlug)}`, null)
   : null;
 
+// Tekst uit de database veilig in HTML zetten (ook binnen aanhalingstekens)
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Alleen echte weblinks toelaten (geen javascript: en dergelijke)
+const safeLink = v => (/^https?:\/\//i.test(v || '') ? esc(v) : '');
+
 let siteSettings = {};
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 async function init() {
+  const year = document.getElementById('footer-year');
+  if (year) year.textContent = new Date().getFullYear();
+
   siteSettings = await settingsPromise;
   applyGlobalSettings();
   buildNav();
@@ -35,13 +43,13 @@ function applyGlobalSettings() {
   const socials = document.querySelectorAll('.footer-social, .social-links');
   socials.forEach(el => {
     el.innerHTML = '';
-    if (siteSettings.instagram_url) {
-      el.innerHTML += `<a href="${siteSettings.instagram_url}" target="_blank" rel="noopener" aria-label="Instagram">
+    if (safeLink(siteSettings.instagram_url)) {
+      el.innerHTML += `<a href="${safeLink(siteSettings.instagram_url)}" target="_blank" rel="noopener" aria-label="Instagram">
         <svg viewBox="0 0 24 24"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z"/></svg>
       </a>`;
     }
-    if (siteSettings.facebook_url) {
-      el.innerHTML += `<a href="${siteSettings.facebook_url}" target="_blank" rel="noopener" aria-label="Facebook">
+    if (safeLink(siteSettings.facebook_url)) {
+      el.innerHTML += `<a href="${safeLink(siteSettings.facebook_url)}" target="_blank" rel="noopener" aria-label="Facebook">
         <svg viewBox="0 0 24 24"><path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/></svg>
       </a>`;
     }
@@ -62,7 +70,7 @@ async function buildNav() {
   `;
   cats.forEach(c => {
     const isActive = currentPage === 'gallery' && currentSlug === c.slug;
-    links += `<a href="/gallery.html?slug=${c.slug}" class="${isActive ? 'active' : ''}">${c.name}</a>`;
+    links += `<a href="/gallery.html?slug=${encodeURIComponent(c.slug)}" class="${isActive ? 'active' : ''}">${esc(c.name)}</a>`;
   });
   links += `<a href="/contact.html" class="${currentPage === 'contact' ? 'active' : ''}">Contact</a>`;
   links += `<a href="/prive">Privé galerij</a>`;
@@ -91,24 +99,24 @@ function catCard(c, i, { large = false } = {}) {
   if (c.cover_url) {
     const eager = i < 3;
     const attrs = [
-      `src="${c.cover_url}"`,
-      `alt="${c.name}"`,
+      `src="${esc(c.cover_url)}"`,
+      `alt="${esc(c.name)}"`,
       `loading="${eager ? 'eager' : 'lazy'}"`,
       `decoding="async"`,
       i === 0 ? `fetchpriority="high"` : '',
     ];
     // Brede kaart (evenementen-spotlight): grote versie op brede schermen
     if (large && c.cover_full_url && c.cover_full_url !== c.cover_url) {
-      attrs.push(`srcset="${c.cover_url} 900w, ${c.cover_full_url} 2400w"`, `sizes="100vw"`);
+      attrs.push(`srcset="${esc(c.cover_url)} 900w, ${esc(c.cover_full_url)} 2400w"`, `sizes="100vw"`);
     }
     img = `<img ${attrs.filter(Boolean).join(' ')}>`;
   }
   return `
-    <a href="/gallery.html?slug=${c.slug}" class="cat-card">
+    <a href="/gallery.html?slug=${encodeURIComponent(c.slug)}" class="cat-card">
       ${img}
       <div class="cat-card-overlay">
-        <div class="cat-card-name">${c.name}</div>
-        ${c.description ? `<div class="cat-card-desc">${c.description}</div>` : ''}
+        <div class="cat-card-name">${esc(c.name)}</div>
+        ${c.description ? `<div class="cat-card-desc">${esc(c.description)}</div>` : ''}
         <div class="cat-card-count">${c.photo_count} foto${c.photo_count !== 1 ? "'s" : ''}</div>
       </div>
     </a>`;
@@ -118,7 +126,7 @@ function catCard(c, i, { large = false } = {}) {
 async function initHome() {
   const heroTitle = document.getElementById('hero-title');
   const heroSub = document.getElementById('hero-subtitle');
-  if (heroTitle) heroTitle.innerHTML = siteSettings.hero_title?.replace(/\n/g, '<br>') || 'Fotograaf';
+  if (heroTitle) heroTitle.innerHTML = esc(siteSettings.hero_title).replace(/\n/g, '<br>') || 'Fotograaf';
   if (heroSub) heroSub.textContent = siteSettings.hero_subtitle || '';
 
   const grid = document.getElementById('categories-grid');
@@ -195,8 +203,8 @@ async function initGallery() {
 
     const backLink = document.querySelector('.back-link');
     if (backLink && cat.parent_slug) {
-      backLink.href = `/gallery.html?slug=${cat.parent_slug}`;
-      backLink.innerHTML = backLink.innerHTML.replace('Terug naar overzicht', `Terug naar ${cat.parent_name}`);
+      backLink.href = `/gallery.html?slug=${encodeURIComponent(cat.parent_slug)}`;
+      backLink.lastChild.textContent = ` Terug naar ${cat.parent_name}`;
     }
 
     applyPageBackground(cat.page_bg);
@@ -251,6 +259,7 @@ function initAbout() {
   const profileImg = document.getElementById('about-profile-img');
   const profileWrap = document.getElementById('about-image-wrap');
   if (profileImg && profileWrap && siteSettings.profile_photo_url) {
+    profileImg.addEventListener('error', () => { profileWrap.style.display = 'none'; });
     profileImg.fetchPriority = 'high';
     profileImg.src = siteSettings.profile_photo_url;
     profileWrap.style.display = '';
@@ -325,6 +334,7 @@ function initContact() {
       msg.className = 'form-message error';
       msg.textContent = 'Er ging iets mis. Controleer je verbinding.';
     } finally {
+      msg.style.display = '';
       btn.disabled = false;
       btn.textContent = 'Versturen';
     }
